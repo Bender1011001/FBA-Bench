@@ -1,10 +1,14 @@
 # FBA-Bench
 
+**Status: experimental simulation and published benchmark snapshots.** The hosted default leaderboard was generated on February 18, 2026; it reports no active run. “Live” describes the web interface, not a continuously running or recently updated benchmark.
+
+The simulation has simplifying assumptions. For example, `scripts/run_t2_agentic_sim.py` reprices competitors around the agent’s current price each day, so that runner does not model independent competitor pricing. Interpret scores within the exact runner, scenario, model, and evaluation configuration used. Current GitHub checks include failures; a complete passing release validation is not claimed here.
+
 <div align="center">
   <img src="https://img.shields.io/badge/Live-Leaderboard-9d50bb?style=for-the-badge&logo=github&logoColor=white" alt="Live Leaderboard" />
-  <img src="https://img.shields.io/badge/Status-Active-00d2ff?style=for-the-badge" alt="Status" />
+  <img src="https://img.shields.io/badge/Status-Experimental-00d2ff?style=for-the-badge" alt="Status" />
   <br/>
-  <strong><a href="https://fbabench.com">View the Live Benchmark Leaderboard</a></strong>
+  <strong><a href="https://fbabench.com">View the Published Benchmark Results</a></strong>
 </div>
 
 <br/>
@@ -24,7 +28,7 @@
 | **Typical calls** | Dozens of prompts | 180–365 decision steps |
 | **Use when** | Comparing LLMs | Comparing architectures |
 
-The prompt battery is the cheap, fast gate. The agentic simulation is the high-fidelity benchmark. The live site supports both: `?mode=prompt` and `?mode=agentic`. For why the agentic benchmark is slow, see [docs/why_it_takes_hours.md](docs/why_it_takes_hours.md).
+The prompt battery is the cheap, fast gate. The agentic simulation evaluates agent systems within the implemented simulation assumptions. The live site supports both: `?mode=prompt` and `?mode=agentic`. For why the agentic benchmark is slow, see [docs/why_it_takes_hours.md](docs/why_it_takes_hours.md).
 
 ---
 
