@@ -1,139 +1,160 @@
+"""Compare the successful outputs in each runner and seed group."""
+
 from __future__ import annotations
 
-"""
-Determinism check validator.
+from numbers import Real
+from typing import Any
 
-Key: "determinism_check"
-
-Checks that runs with the same (runner_key, seed) produce consistent outputs within tolerance.
-- Numeric fields compared with absolute tolerance (context["tolerance"] default 0.0)
-- Non-numeric fields compared for exact equality
-- You can restrict comparison to specific output fields via context["fields"] = ["path.to.field", ...]
-  where each path is dot-separated into nested dicts within run["output"].
-
-Input: ScenarioReport-like dict with runs list.
-
-Output schema: {"issues": [...], "summary": {...}}
-"""
-
-from typing import Any, Dict, List, Optional, Tuple
-
+from ._comparison import finite_number, tolerance, within_tolerance
 from .registry import register_validator
 from .types import Issue, ValidationOutput, normalize_output
 
+_MISSING = object()
 
-def _get_nested(d: Dict[str, Any], path: str) -> Any:
-    cur: Any = d
+
+def _get_nested(data: dict[str, Any], path: str) -> Any:
+    current: Any = data
     for part in path.split("."):
-        if isinstance(cur, dict) and part in cur:
-            cur = cur[part]
-        else:
-            return None
-    return cur
+        if not isinstance(current, dict) or part not in current:
+            return _MISSING
+        current = current[part]
+    return current
 
 
-def _near_equal(a: Any, b: Any, tol: float) -> bool:
-    try:
-        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-            return abs(float(a) - float(b)) <= tol
-        return a == b
-    except Exception:
+def _same(a: Any, b: Any, tol: float) -> bool:
+    if a is _MISSING or b is _MISSING:
         return False
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, Real) and isinstance(b, Real):
+        try:
+            return within_tolerance(
+                finite_number(a, "output"), finite_number(b, "output"), tol
+            )
+        except ValueError:
+            return False
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k], tol) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y, tol) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b
 
 
 def determinism_check_validate(
-    report: Dict[str, Any], context: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
+    report: dict[str, Any], context: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Compare each successful repeat with the first usable output.
+
+    Select nested fields with dotted paths. Without a selection all keys must
+    be present in both runs. A missing field is distinct from a JSON null.
+    """
     ctx = context or {}
-    tol: float = float(ctx.get("tolerance", 0.0))
-    fields: Optional[List[str]] = ctx.get("fields")
+    tol = tolerance(ctx.get("tolerance", 0.0))
+    fields = ctx.get("fields")
+    if fields is not None and (
+        not isinstance(fields, list)
+        or not all(isinstance(p, str) and p.strip() for p in fields)
+    ):
+        raise ValueError("fields must be a list of nonempty paths")
     out = ValidationOutput()
+    groups = set()
+    baselines: dict[tuple[str, int | str], tuple[int, dict[str, Any]]] = {}
+    checked_pairs = inconsistencies = 0
 
-    runs = report.get("runs") or []
-    # group by (runner_key, seed)
-    groups: Dict[Tuple[str, Any], List[Tuple[int, Dict[str, Any]]]] = {}
-    for idx, run in enumerate(runs):
+    for index, run in enumerate(report.get("runs") or []):
+        path = ["runs", str(index)]
         if not isinstance(run, dict):
+            out.add_issue(
+                Issue(
+                    id="invalid_run",
+                    severity="error",
+                    message="Expected a run object",
+                    path=path,
+                )
+            )
             continue
-        key = (run.get("runner_key"), run.get("seed"))
-        groups.setdefault(key, []).append((idx, run))
+        runner, seed = run.get("runner_key"), run.get("seed")
+        if not isinstance(runner, str) or not runner:
+            out.add_issue(
+                Issue(
+                    id="missing_runner",
+                    severity="warning",
+                    message="Missing runner key",
+                    path=path + ["runner_key"],
+                )
+            )
+            continue
+        if isinstance(seed, bool) or not isinstance(seed, (int, str)) or seed == "":
+            out.add_issue(
+                Issue(
+                    id="missing_seed",
+                    severity="warning",
+                    message="Missing or invalid seed",
+                    path=path + ["seed"],
+                )
+            )
+            continue
+        key = (runner, seed)
+        groups.add(key)
+        if run.get("status") != "success":
+            out.add_issue(
+                Issue(
+                    id="non_success_skipped",
+                    severity="info",
+                    message=f"Skipped run {index} with status {run.get('status')}",
+                    path=path,
+                )
+            )
+            continue
+        output = run.get("output")
+        if (
+            not isinstance(output, dict)
+            or not output
+            or not all(isinstance(k, str) for k in output)
+        ):
+            out.add_issue(
+                Issue(
+                    id="invalid_output",
+                    severity="error",
+                    message="A successful run needs a nonempty output object",
+                    path=path + ["output"],
+                )
+            )
+            continue
+        if key not in baselines:
+            baselines[key] = (index, output)
+            continue
 
-    inconsistencies = 0
-    checked_pairs = 0
-    for key, items in groups.items():
-        if key[1] is None:  # seed missing, warn
-            for idx, _ in items:
-                out.add_issue(
-                    Issue(
-                        id="missing_seed",
-                        severity="warning",
-                        message=f"Run[{idx}] missing seed for determinism check",
-                        path=["runs", str(idx), "seed"],
-                    )
-                )
-            continue
-        if len(items) < 2:
-            continue
-        # build comparison baseline from first success run's output
-        base_idx, base = items[0]
-        base_out = base.get("output") if base.get("status") == "success" else None
-        for idx, run in items[1:]:
-            if run.get("status") != "success" or base_out is None:
-                # Skip non-success comparisons but record info
-                out.add_issue(
-                    Issue(
-                        id="non_success_skipped",
-                        severity="info",
-                        message=f"Run[{idx}] status={run.get('status')} skipped from determinism comparison",
-                        path=["runs", str(idx), "status"],
-                    )
-                )
-                continue
-            cur_out = run.get("output")
-            if not isinstance(cur_out, dict) or not isinstance(base_out, dict):
-                continue
-            checked_pairs += 1
-            # Determine fields to check
+        base_index, base = baselines[key]
+        checked_pairs += 1
+        mismatches = 0
+        for field in dict.fromkeys(fields or sorted(base.keys() | output.keys())):
             if fields:
-                paths = fields
+                a, b = _get_nested(base, field), _get_nested(output, field)
+                parts = field.split(".")
             else:
-                # Compare all top-level keys present in both
-                paths = sorted(set(base_out.keys()) & set(cur_out.keys()))
-            local_mismatch = False
-            for path in paths:
-                if "." in path:
-                    a = _get_nested(base_out, path)
-                    b = _get_nested(cur_out, path)
-                    comp_path = path.split(".")
-                else:
-                    a = base_out.get(path) if isinstance(path, str) else None
-                    b = cur_out.get(path) if isinstance(path, str) else None
-                    comp_path = [path] if isinstance(path, str) else []
-                if not _near_equal(a, b, tol):
-                    inconsistencies += 1
-                    local_mismatch = True
-                    out.add_issue(
-                        Issue(
-                            id="determinism_mismatch",
-                            severity="error",
-                            message=f"Inconsistent output for group runner={key[0]} seed={key[1]} at field '{path}': {a} != {b} (tol={tol})",
-                            path=(
-                                ["runs", str(idx), "output", *comp_path]
-                                if comp_path
-                                else ["runs", str(idx), "output"]
-                            ),
-                        )
-                    )
-            if not local_mismatch:
-                # Record a positive info for visibility
+                a, b = base.get(field, _MISSING), output.get(field, _MISSING)
+                parts = [field]
+            if not _same(a, b, tol):
+                mismatches += 1
                 out.add_issue(
                     Issue(
-                        id="determinism_ok",
-                        severity="info",
-                        message=f"Outputs match within tolerance for runner={key[0]} seed={key[1]}",
-                        path=None,
+                        id="determinism_mismatch",
+                        severity="error",
+                        message=f"Field {field!r} missing or different between runs {base_index} and {index} (tolerance {tol})",
+                        path=path + ["output", *parts],
                     )
                 )
+        inconsistencies += mismatches
+        if not mismatches:
+            out.add_issue(
+                Issue(
+                    id="determinism_ok",
+                    severity="info",
+                    message=f"Outputs match for runner={runner} seed={seed}",
+                    path=path,
+                )
+            )
 
     out.summary.details.update(
         {
@@ -141,7 +162,7 @@ def determinism_check_validate(
             "checked_pairs": checked_pairs,
             "inconsistencies": inconsistencies,
             "tolerance": tol,
-            "fields": fields or "all-common",
+            "fields": fields or "all",
         }
     )
     return normalize_output(out)

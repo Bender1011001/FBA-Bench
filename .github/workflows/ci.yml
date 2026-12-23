@@ -55,6 +55,11 @@ jobs:
       - name: Run unit, contract, replay and integration tests
         run: poetry run python -m pytest tests -ra
 
+      - name: Import the wheel outside the source tree
+        run: |
+          poetry build -f wheel
+          poetry run python -I scripts/check_distribution.py --json
+
       - name: Verify Golden Master Artifacts
         run: make verify-golden
 

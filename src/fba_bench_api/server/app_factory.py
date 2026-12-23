@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+from functools import lru_cache
 from typing import List
 
 from fastapi import FastAPI, Request  # type: ignore[reportMissingImports]
@@ -50,7 +51,8 @@ import time
 from starlette.middleware.base import BaseHTTPMiddleware
 from fba_bench_api.core.database_async import async_engine
 
-from prometheus_client import Counter, Gauge, Histogram
+from fba_bench_api.server.request_metrics import install_request_metrics
+from fba_bench_api.server.service_status import dependency_status
 
 # Centralized, idempotent logging initialization
 setup_logging()
@@ -62,7 +64,6 @@ import jwt  # PyJWT
 from starlette.middleware.httpsredirect import (
     HTTPSRedirectMiddleware,  # type: ignore[reportMissingImports]
 )
-from starlette.requests import Request  # type: ignore[reportMissingImports]
 from starlette.responses import JSONResponse  # type: ignore[reportMissingImports]
 
 from fba_bench_api.core.redis_client import get_redis
@@ -357,72 +358,22 @@ def _get_cors_allowed_origins() -> List[str]:
     return get_settings().cors_allow_origins
 
 
+@lru_cache(maxsize=1)
+def _configure_tracing() -> None:
+    """Initialize the process provider once across repeated app factory calls."""
+    if not isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider):
+        return
+    provider = TracerProvider()
+    endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+    if endpoint:
+        provider.add_span_processor(
+            BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint))
+        )
+    trace.set_tracer_provider(provider)
+
+
 def create_app() -> FastAPI:
-    # Initialize OpenTelemetry
-    trace.set_tracer_provider(TracerProvider())
-    tracer = trace.get_tracer(__name__)
-
-    # Set up OTLP exporter if configured
-    otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
-    if otlp_endpoint:
-        span_processor = BatchSpanProcessor(OTLPSpanExporter(endpoint=otlp_endpoint))
-        trace.get_tracer_provider().add_span_processor(span_processor)
-
-    # Prometheus metrics
-    REQUEST_TIME = Histogram(
-        "http_request_duration_seconds", "Duration of HTTP requests in seconds"
-    )
-    REQUEST_COUNT = Counter(
-        "http_requests_total",
-        "Total number of HTTP requests",
-        ["method", "endpoint", "status"],
-    )
-    ACTIVE_CONNECTIONS = Gauge(
-        "active_db_connections", "Number of active database connections"
-    )
-
-    class MetricsMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request: Request, call_next):
-            start_time = time.time()
-            response = await call_next(request)
-            process_time = time.time() - start_time
-            REQUEST_TIME.labels(
-                method=request.method, endpoint=request.url.path
-            ).observe(process_time)
-            REQUEST_COUNT.labels(
-                method=request.method,
-                endpoint=request.url.path,
-                status=response.status_code,
-            ).inc()
-            return response
-
-    class OTELMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request: Request, call_next):
-            with tracer.start_as_current_span(
-                "http_request",
-                attributes={
-                    "http.method": request.method,
-                    "http.url": str(request.url),
-                    "http.user_agent": request.headers.get("user-agent", ""),
-                },
-            ) as span:
-                # Add DB span if DB operation
-                if "db" in request.url.path:
-                    with tracer.start_as_current_span("db_query") as db_span:
-                        db_span.set_attribute("db.system", "postgresql")
-                        response = await call_next(request)
-                else:
-                    response = await call_next(request)
-
-                # LLM span example - would be added in specific routes
-                if "llm" in request.url.path:
-                    with tracer.start_as_current_span("llm_call") as llm_span:
-                        llm_span.set_attribute("llm.model", "gpt-4o")
-                        response = await call_next(request)
-
-                span.set_attribute("http.status_code", response.status_code)
-                return response
-
+    _configure_tracing()
     # Resolve environment and security defaults
     protected = _is_protected_env()
 
@@ -503,6 +454,7 @@ def create_app() -> FastAPI:
     )
 
     # Instrument FastAPI and SQLAlchemy
+    install_request_metrics(app)
     FastAPIInstrumentor.instrument_app(app)
     if SQLAlchemyInstrumentor is not None:
         SQLAlchemyInstrumentor().instrument(engine=async_engine)
@@ -714,13 +666,7 @@ def create_app() -> FastAPI:
             "environment": os.getenv("ENVIRONMENT", "development"),
         }
 
-        # Auto-detect if checks are needed based on configured URLs (production-ready)
-        check_redis = bool(
-            os.getenv("REDIS_URL")
-            or os.getenv("FBA_BENCH_REDIS_URL")
-            or os.getenv("FBA_REDIS_URL")
-        )
-        check_db = bool(os.getenv("DATABASE_URL") or os.getenv("FBA_BENCH_DB_URL"))
+        status.update(await dependency_status())
         check_event_bus = os.getenv("CHECK_EVENT_BUS", "false").lower() in (
             "1",
             "true",
@@ -729,33 +675,6 @@ def create_app() -> FastAPI:
         )
 
         # Redis (optional)
-        if check_redis:
-            # Check if Redis URL is available
-            redis_url = (
-                os.getenv("REDIS_URL")
-                or os.getenv("FBA_BENCH_REDIS_URL")
-                or os.getenv("FBA_REDIS_URL")
-            )
-            if not redis_url:
-                status["redis"] = "skipped"
-            else:
-                try:
-                    from fba_bench_api.core.redis_client import get_redis
-
-                    r = await get_redis()
-                    pong = await r.ping()
-                    status["redis"] = "ok" if pong else "down"
-                except Exception as e:
-                    import logging
-
-                    logger = logging.getLogger(__name__)
-                    logger.error(
-                        f"Redis health check failed: {str(e)} - URL: {redis_url}"
-                    )
-                    status["redis"] = f"down:{type(e).__name__}:{str(e)[:50]}..."
-        else:
-            status["redis"] = "skipped"
-
         # Event bus via DI container (optional)
         if check_event_bus:
             try:
@@ -766,47 +685,6 @@ def create_app() -> FastAPI:
                 status["event_bus"] = f"down:{type(e).__name__}"
         else:
             status["event_bus"] = "skipped"
-
-        # Database (optional)
-        if check_db:
-            # Check if Database URL is available
-            db_url = os.getenv("DATABASE_URL") or os.getenv("FBA_BENCH_DB_URL")
-            if not db_url:
-                status["db"] = "skipped"
-            else:
-                try:
-                    from sqlalchemy import create_engine, text
-                    from sqlalchemy.ext.asyncio import create_async_engine
-
-                    # Use async engine for PostgreSQL, sync for SQLite to avoid greenlet issues
-                    if "sqlite" in db_url:
-                        # Strip async driver for sync engine
-                        sync_db_url = db_url.replace("+aiosqlite", "")
-                        eng = create_engine(sync_db_url, future=True)
-                        with eng.connect() as conn:
-                            conn.execute(text("SELECT 1"))
-                        eng.dispose()
-                        status["db"] = "ok"
-                    elif db_url.startswith("postgresql+asyncpg"):
-                        engine = create_async_engine(db_url, echo=False)
-                        async with engine.connect() as conn:
-                            await conn.execute(text("SELECT 1"))
-                        await engine.dispose()
-                        status["db"] = "ok"
-                    else:
-                        # Fallback for other sync DBs
-                        eng = create_engine(db_url, future=True)
-                        with eng.connect() as conn:
-                            conn.execute(text("SELECT 1"))
-                        eng.dispose()
-                        status["db"] = "ok"
-                except Exception as e:
-                    logger.error(
-                        f"DB health check failed: {type(e).__name__}: {str(e)}"
-                    )
-                    status["db"] = f"down:{type(e).__name__}:{str(e)[:50]}..."
-        else:
-            status["db"] = "skipped"
 
         # Return 200 OK by default for development, 503 only if explicitly configured checks fail
         # Only consider actual service checks (redis, event_bus, db) when determining health status
@@ -858,47 +736,7 @@ def create_app() -> FastAPI:
             "environment": os.getenv("ENVIRONMENT", "development"),
         }
 
-        # Always check Redis if configured
-        if check_redis:
-            try:
-                from fba_bench_api.core.redis_client import get_redis
-
-                r = await get_redis()
-                pong = await r.ping()
-                status["redis"] = "ok" if pong else "down"
-            except Exception as e:
-                status["redis"] = f"down: {type(e).__name__}"
-                status["status"] = "not_ready"
-        else:
-            status["redis"] = "skipped"
-
-        # Always check DB if configured
-        if check_db:
-            db_url = os.getenv("DATABASE_URL") or os.getenv("FBA_BENCH_DB_URL")
-            try:
-                from sqlalchemy import create_engine, text
-                from sqlalchemy.ext.asyncio import create_async_engine
-
-                # Use async engine for consistency
-                if db_url.startswith("postgresql+asyncpg"):
-                    engine = create_async_engine(db_url, echo=False)
-                    async with engine.connect() as conn:
-                        await conn.execute(text("SELECT 1"))
-                    await engine.dispose()
-                    status["db"] = "ok"
-                else:
-                    # Fallback for sync
-                    eng = create_engine(db_url, future=True)
-                    with eng.connect() as conn:
-                        conn.execute(text("SELECT 1"))
-                    eng.dispose()
-                    status["db"] = "ok"
-            except Exception as e:
-                status["db"] = f"down: {type(e).__name__}"
-                status["status"] = "not_ready"
-        else:
-            status["db"] = "skipped"
-
+        status.update(await dependency_status())
         # Determine overall readiness
         required_checks = ["redis", "db"]
         failed_checks = [

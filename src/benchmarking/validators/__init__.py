@@ -7,7 +7,7 @@ Exports:
 """
 
 # Auto-import built-in function-style validators (each module calls register_validator on import)
-from src.benchmarking.validators import (  # noqa: F401
+from . import (  # noqa: F401
     determinism_check,
     reproducibility_metadata,
     structural_consistency,

@@ -8,14 +8,32 @@ significance testing, and other statistical methods to ensure reliable benchmark
 import logging
 import math
 from dataclasses import dataclass
-from datetime import datetime  # compat: used in validate_results; ensure import exists
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy import stats
-from scipy.stats import norm, t
+from scipy.stats import t
+
+from ._comparison import finite_number
 
 logger = logging.getLogger(__name__)
+
+
+def _probability(value: object, label: str) -> float:
+    probability = finite_number(value, label)
+    if not 0 < probability < 1:
+        raise ValueError(f"{label} must be strictly between 0 and 1")
+    return probability
+
+
+def _sample(data: List[float], *, variable: bool = False) -> List[float]:
+    if not isinstance(data, list) or len(data) < 2:
+        raise ValueError("Expected a list with at least two observations")
+    values = [finite_number(x, f"sample[{i}]") for i, x in enumerate(data)]
+    if variable and min(values) == max(values):
+        raise ValueError("This test requires nonzero sample variance")
+    return values
 
 
 @dataclass
@@ -29,11 +47,17 @@ class StatisticalSummary:
     min_value: float
     max_value: float
     sample_size: int
-    confidence_interval: Tuple[float, float] = None
+    confidence_interval: Optional[Tuple[float, float]] = None
     confidence_level: float = 0.95
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Calculate confidence interval if not provided."""
+        if not all(
+            math.isfinite(x)
+            for x in (self.mean, self.std_dev, self.variance, self.median)
+        ):
+            raise ValueError("Sample summary exceeds floating point range")
+        self.confidence_level = _probability(self.confidence_level, "confidence_level")
         if self.confidence_interval is None:
             self.confidence_interval = self._calculate_confidence_interval()
 
@@ -45,16 +69,9 @@ class StatisticalSummary:
         # Calculate standard error
         std_error = self.std_dev / math.sqrt(self.sample_size)
 
-        # Calculate margin of error
+        # Estimate variance from the sample at every sample size.
         alpha = 1 - self.confidence_level
-        if self.sample_size < 30:
-            # Use t-distribution for small samples
-            t_value = t.ppf(1 - alpha / 2, self.sample_size - 1)
-        else:
-            # Use normal distribution for large samples
-            t_value = norm.ppf(1 - alpha / 2)
-
-        margin_of_error = t_value * std_error
+        margin_of_error = float(t.ppf(1 - alpha / 2, self.sample_size - 1)) * std_error
 
         return (self.mean - margin_of_error, self.mean + margin_of_error)
 
@@ -92,6 +109,13 @@ class HypothesisTestResult:
     effect_size: Optional[float] = None
     confidence_interval: Optional[Tuple[float, float]] = None
 
+    def __post_init__(self) -> None:
+        self.alpha = _probability(self.alpha, "alpha")
+        if not math.isfinite(self.test_statistic) or not 0 <= self.p_value <= 1:
+            raise ValueError(f"{self.test_name} has an undefined statistic or p-value")
+        if self.effect_size is not None and not math.isfinite(self.effect_size):
+            raise ValueError(f"{self.test_name} has an undefined effect size")
+
     def is_significant(self) -> bool:
         """Check if result is statistically significant."""
         return self.p_value < self.alpha
@@ -127,8 +151,8 @@ class StatisticalValidator:
         Args:
             confidence_level: Default confidence level for intervals
         """
-        self.confidence_level = confidence_level
-        self.results_history = []
+        self.confidence_level = _probability(confidence_level, "confidence_level")
+        self.results_history: List[HypothesisTestResult] = []
 
         logger.info(
             f"Initialized StatisticalValidator with confidence level: {confidence_level}"
@@ -144,10 +168,10 @@ class StatisticalValidator:
         Returns:
             StatisticalSummary object
         """
-        if not data:
-            raise ValueError("Data list cannot be empty")
-
-        data_array = np.array(data)
+        try:
+            data_array = np.asarray(_sample(data), dtype=float)
+        except OverflowError as exc:
+            raise ValueError("Sample exceeds floating point range") from exc
 
         return StatisticalSummary(
             mean=float(np.mean(data_array)),
@@ -173,14 +197,10 @@ class StatisticalValidator:
         Returns:
             Tuple of (lower_bound, upper_bound)
         """
-        if len(data) < 2:
-            return (data[0], data[0]) if data else (0.0, 0.0)
-
-        confidence_level = confidence_level or self.confidence_level
+        level = self.confidence_level if confidence_level is None else confidence_level
         summary = self.calculate_summary(data)
-        summary.confidence_level = confidence_level
-
-        return summary.confidence_interval
+        summary.confidence_level = _probability(level, "confidence_level")
+        return summary._calculate_confidence_interval()
 
     def t_test_one_sample(
         self,
@@ -201,17 +221,13 @@ class StatisticalValidator:
         Returns:
             HypothesisTestResult object
         """
-        if len(data) < 2:
-            raise ValueError("Data must contain at least 2 values for t-test")
+        data = _sample(data, variable=True)
+        expected_mean = finite_number(expected_mean, "expected_mean")
 
-        # Perform t-test
+        # SciPy already returns the p-value for the specified alternative.
         t_stat, p_value = stats.ttest_1samp(
             data, expected_mean, alternative=alternative
         )
-
-        # Adjust p-value for one-sided tests
-        if alternative == "less" or alternative == "greater":
-            p_value = p_value / 2
 
         # Calculate effect size (Cohen's d)
         effect_size = (np.mean(data) - expected_mean) / np.std(data, ddof=1)
@@ -263,17 +279,15 @@ class StatisticalValidator:
         Returns:
             HypothesisTestResult object
         """
-        if len(data1) < 2 or len(data2) < 2:
-            raise ValueError("Both samples must contain at least 2 values for t-test")
+        data1 = _sample(data1)
+        data2 = _sample(data2)
+        if min(data1) == max(data1) and min(data2) == max(data2):
+            raise ValueError("At least one sample must have nonzero variance")
 
-        # Perform t-test
+        # SciPy already returns the p-value for the specified alternative.
         t_stat, p_value = stats.ttest_ind(
             data1, data2, equal_var=equal_var, alternative=alternative
         )
-
-        # Adjust p-value for one-sided tests
-        if alternative == "less" or alternative == "greater":
-            p_value = p_value / 2
 
         # Calculate effect size (Cohen's d)
         mean1, mean2 = np.mean(data1), np.mean(data2)
@@ -338,23 +352,17 @@ class StatisticalValidator:
         if len(data1) != len(data2):
             raise ValueError("Paired samples must have the same length")
 
-        if len(data1) < 2:
-            raise ValueError("Samples must contain at least 2 values for t-test")
-
-        # Calculate differences
-        differences = [x - y for x, y in zip(data1, data2)]
+        data1 = _sample(data1)
+        data2 = _sample(data2)
+        differences = _sample([x - y for x, y in zip(data1, data2)], variable=True)
 
         # Perform paired t-test
         t_stat, p_value = stats.ttest_rel(data1, data2, alternative=alternative)
 
-        # Adjust p-value for one-sided tests
-        if alternative == "less" or alternative == "greater":
-            p_value = p_value / 2
-
         # Calculate effect size (Cohen's d for paired samples)
         mean_diff = np.mean(differences)
         std_diff = np.std(differences, ddof=1)
-        effect_size = mean_diff / std_diff if std_diff > 0 else 0.0
+        effect_size = mean_diff / std_diff
 
         # Formulate hypotheses
         null_hypothesis = "Mean difference = 0"
@@ -567,6 +575,7 @@ class StatisticalValidator:
         if len(data) < 3:
             raise ValueError("Normality test requires at least 3 observations")
 
+        data = _sample(data, variable=True)
         # Perform normality test
         if method == "shapiro":
             if len(data) > 5000:
@@ -579,6 +588,8 @@ class StatisticalValidator:
                 data, "norm", args=(np.mean(data), np.std(data))
             )
         elif method == "normaltest":
+            if len(data) < 8:
+                raise ValueError("normaltest requires at least eight observations")
             stat, p_value = stats.normaltest(data)
         else:
             raise ValueError(f"Unknown normality test method: {method}")
@@ -666,66 +677,49 @@ class StatisticalValidator:
         }
 
     def validate_results(self, results: Dict[str, Any]) -> Dict[str, Any]:
+        """Screen every series for sample size and relative variation.
+
+        These heuristics do not establish statistical equivalence. A zero
+        mean has no defined coefficient of variation. Report that explicitly
+        and leave normality unset where the test is inapplicable.
         """
-        Validate benchmark results using statistical methods.
-
-        Args:
-            results: Dictionary of benchmark results
-
-        Returns:
-            Dictionary with validation results
-        """
-        validation_results = {
-            "validation_timestamp": datetime.now().isoformat(),
-            "metrics": {},
-            "overall_validity": True,
-        }
-
-        for metric_name, metric_data in results.items():
-            if isinstance(metric_data, list) and all(
-                isinstance(x, (int, float)) for x in metric_data
-            ):
-                # Calculate statistical summary
-                summary = self.calculate_summary(metric_data)
-
-                # Test for normality
-                if len(metric_data) >= 3:
-                    normality_result = self.normality_test(metric_data)
-                    is_normal = not normality_result.is_significant()
+        metrics: Dict[str, Dict[str, Any]] = {}
+        for name, data in results.items():
+            issues: List[str] = []
+            summary = None
+            cv = None
+            is_normal = None
+            try:
+                summary = self.calculate_summary(data)
+                if 3 <= summary.sample_size <= 5000 and summary.std_dev > 0:
+                    is_normal = not self.normality_test(data).is_significant()
+                if summary.mean == 0:
+                    issues.append(
+                        "Coefficient of variation is undefined for a zero mean"
+                    )
                 else:
-                    is_normal = None
-
-                # Calculate coefficient of variation
-                cv = (
-                    (summary.std_dev / summary.mean)
-                    if summary.mean != 0
-                    else float("inf")
-                )
-
-                # Determine validity
-                is_valid = True
-                validity_issues = []
-
-                # Check for high variability
-                if cv > 0.5:  # Coefficient of variation > 50%
-                    is_valid = False
-                    validity_issues.append("High variability detected")
-
-                # Check for small sample size
+                    cv = summary.std_dev / abs(summary.mean)
+                    if not math.isfinite(cv):
+                        cv = None
+                        raise ValueError(
+                            "Coefficient of variation exceeds floating point range"
+                        )
+                    if cv > 0.5:
+                        issues.append("High variability detected")
                 if summary.sample_size < 5:
-                    is_valid = False
-                    validity_issues.append("Sample size too small")
-
-                # Update overall validity
-                if not is_valid:
-                    validation_results["overall_validity"] = False
-
-                validation_results["metrics"][metric_name] = {
-                    "summary": summary.to_dict(),
-                    "is_normal": is_normal,
-                    "coefficient_of_variation": cv,
-                    "is_valid": is_valid,
-                    "validity_issues": validity_issues,
-                }
-
-        return validation_results
+                    issues.append("Sample size too small")
+            except (TypeError, ValueError, OverflowError) as exc:
+                issues.append(str(exc))
+            metrics[name] = {
+                "summary": summary.to_dict() if summary is not None else None,
+                "is_normal": is_normal,
+                "coefficient_of_variation": cv,
+                "is_valid": not issues,
+                "validity_issues": issues,
+            }
+        return {
+            "validation_timestamp": datetime.now(timezone.utc).isoformat(),
+            "metrics": metrics,
+            "overall_validity": bool(metrics)
+            and all(m["is_valid"] for m in metrics.values()),
+        }

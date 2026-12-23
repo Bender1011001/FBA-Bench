@@ -1,19 +1,22 @@
-"""
-Reproducibility validator for benchmarking results.
+"""Compare aligned metric samples from two runs and preserve the comparison.
 
-This module provides a comprehensive validator that combines deterministic execution,
-version control, statistical validation, and audit trails to ensure complete reproducibility
-of benchmark results.
+A pass covers the supplied observations at one absolute tolerance. Optional
+environment, version, statistical and audit diagnostics are separate checks.
 """
+
+from __future__ import annotations
 
 import json
 import logging
-import numbers
-from dataclasses import dataclass, field
-from datetime import datetime
+import math
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from uuid import uuid4
 
+from ._comparison import finite_number, tolerance as _tolerance, within_tolerance
 from .audit_trail import AuditTrail, AuditTrailManager
 from .deterministic import DeterministicEnvironment
 from .statistical_validator import StatisticalSummary, StatisticalValidator
@@ -22,49 +25,91 @@ from .version_control import VersionControlManager, VersionManifest
 logger = logging.getLogger(__name__)
 
 
+def _validate_run_id(value: object) -> None:
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise ValueError("Run IDs must be non-empty strings or None")
+
+
+def _samples(results: Dict[str, List[float]], label: str) -> Dict[str, List[float]]:
+    if not isinstance(results, dict) or not results:
+        raise ValueError(f"{label} results must be a nonempty dictionary")
+    validated = {}
+    for name, values in results.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{label} metric names must be nonempty strings")
+        if not isinstance(values, list) or not values:
+            raise ValueError(f"{label} metric {name!r} must be a nonempty list")
+        validated[name] = [
+            finite_number(value, f"{label} {name}[{index}]")
+            for index, value in enumerate(values)
+        ]
+    return validated
+
+
 @dataclass
 class ReproducibilityReport:
-    """Minimal report contract expected by unit tests."""
+    """The outcome of an aligned sample comparison. Legacy reports omit tolerance."""
 
     reference_run_id: Optional[str] = None
     current_run_id: Optional[str] = None
     overall_reproducible: bool = False
     metric_results: Dict[str, Any] = field(default_factory=dict)
-    validation_timestamp: datetime = field(default_factory=datetime.now)
+    validation_timestamp: datetime = field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+    tolerance: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "reference_run_id": self.reference_run_id,
             "current_run_id": self.current_run_id,
             "overall_reproducible": self.overall_reproducible,
-            "metric_results": self.metric_results,
+            "metric_results": deepcopy(self.metric_results),
             "validation_timestamp": self.validation_timestamp.isoformat(),
+            "tolerance": self.tolerance,
         }
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ReproducibilityReport":
+        if not isinstance(data, dict):
+            raise ValueError("Expected a reproducibility report object")
         ts = data.get("validation_timestamp")
         if isinstance(ts, str):
-            try:
-                ts_dt = datetime.fromisoformat(ts)
-            except Exception:
-                ts_dt = datetime.now()
-        elif isinstance(ts, datetime):
-            ts_dt = ts
-        else:
-            ts_dt = datetime.now()
+            ts = datetime.fromisoformat(
+                ts.removesuffix("Z") + ("+00:00" if ts.endswith("Z") else "")
+            )
+        if not isinstance(ts, datetime):
+            raise ValueError("Expected an ISO validation_timestamp")
+        metrics = data.get("metric_results")
+        if not isinstance(metrics, dict) or not metrics:
+            raise ValueError("Expected nonempty metric_results")
+        for name, result in metrics.items():
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(result, dict)
+                or not isinstance(result.get("reproducible"), bool)
+            ):
+                raise ValueError(f"Invalid metric result for {name!r}")
+        overall = data.get("overall_reproducible")
+        if overall is not all(result["reproducible"] for result in metrics.values()):
+            raise ValueError("overall_reproducible must agree with every metric")
+        _validate_run_id(data.get("reference_run_id"))
+        _validate_run_id(data.get("current_run_id"))
+        tol = data.get("tolerance")
         return cls(
             reference_run_id=data.get("reference_run_id"),
             current_run_id=data.get("current_run_id"),
-            overall_reproducible=bool(data.get("overall_reproducible", False)),
-            metric_results=data.get("metric_results", {}),
-            validation_timestamp=ts_dt,
+            overall_reproducible=overall,
+            metric_results=deepcopy(metrics),
+            validation_timestamp=ts,
+            tolerance=None if tol is None else _tolerance(tol),
         )
 
 
 @dataclass
 class ValidationResult:
-    """Per-metric validation result used by unit tests."""
+    """Detailed per-metric statistics for consumers of the original API."""
 
     metric_name: str
     reproducible: bool
@@ -84,13 +129,23 @@ class ValidationResult:
         }
 
 
-class ReproducibilityValidator:
-    """
-    Comprehensive reproducibility validator for benchmarking.
+@dataclass
+class _ComponentCheck:
+    """An optional diagnostic, independent of the per-metric pass flags."""
 
-    This class combines multiple validation approaches to ensure complete
-    reproducibility of benchmark results.
-    """
+    component: str
+    check_name: str
+    passed: bool
+    score: float
+    details: Dict[str, Any]
+    issues: List[str]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+class ReproducibilityValidator:
+    """Validate paired metric samples and persist their pass or fail flags."""
 
     def __init__(self, storage_path: Optional[str] = None):
         """
@@ -112,7 +167,12 @@ class ReproducibilityValidator:
         self.statistical_validator = StatisticalValidator()
         self.audit_manager = AuditTrailManager()
 
-        # Unit-test facing history
+        self.weights = {
+            "deterministic": 0.25,
+            "version_control": 0.25,
+            "statistical": 0.25,
+            "audit_trail": 0.25,
+        }
         self.validation_history: List[ReproducibilityReport] = []
 
         logger.info(
@@ -129,111 +189,51 @@ class ReproducibilityValidator:
         current_run_id: Optional[str] = None,
         **_: Any,
     ) -> ReproducibilityReport:
+        """Check each pair in order, including the boundary of the absolute tolerance.
+
+        A missing metric or length mismatch is a failed comparison. Malformed
+        samples and invalid tolerances are input errors and leave no history.
         """
-        Minimal reproducibility validation used by unit tests.
-
-        - Validates types and non-empty inputs.
-        - Compares shared metric arrays within tolerance.
-        - Flags missing and extra metrics without raising.
-
-        Args:
-            run_id: Run ID to validate
-            reference_manifest: Reference version manifest (optional)
-            reference_results: Reference benchmark results (optional)
-            current_results: Current benchmark results (optional)
-
-        Returns:
-            ReproducibilityReport with validation results
-        """
-        # Validate dictionaries
-        if not isinstance(reference_results, dict):
-            raise ValueError("Reference results must be a dictionary")
-        if not isinstance(current_results, dict):
-            raise ValueError("Current results must be a dictionary")
-        if len(reference_results) == 0 or len(current_results) == 0:
-            raise ValueError("Results cannot be empty")
-        try:
-            tolerance = float(tolerance)
-        except Exception:
-            tolerance = 0.0
-        if tolerance < 0:
-            raise ValueError("Tolerance must be non-negative")
-
-        metric_results: Dict[str, Any] = {}
-        overall_ok = True
-
-        # Validate reference metrics and compare
-        for key, ref_vals in reference_results.items():
-            # Validate reference side (type, empty, numeric contents)
-            if not isinstance(ref_vals, list):
-                raise ValueError("Metric values must be lists of numbers")
-            if len(ref_vals) == 0:
-                raise ValueError("Metric values cannot be empty")
-            for x in ref_vals:
-                if not isinstance(x, numbers.Number):
-                    raise ValueError("Metric values must be lists of numbers")
-
-            # Validate current side presence
-            cur_vals = current_results.get(key)
-            if cur_vals is None:
-                overall_ok = False
-                metric_results[key] = {
-                    "reproducible": False,
-                    "issues": ["Missing in current results"],
-                }
-                continue
-
-            # Validate current metric type/content (type, empty, numeric contents)
-            if not isinstance(cur_vals, list):
-                raise ValueError("Current metric values must be lists of numbers")
-            if len(cur_vals) == 0:
-                raise ValueError("Current metric values cannot be empty")
-            for x in cur_vals:
-                if not isinstance(x, numbers.Number):
-                    raise ValueError("Current metric values must be lists of numbers")
-
-            # Length mismatch handling
-            if len(ref_vals) != len(cur_vals):
-                overall_ok = False
-                metric_results[key] = {
-                    "reproducible": False,
-                    "issues": ["Different array lengths"],
-                }
-                continue
-
-            # Numeric comparison within tolerance (safe to cast now)
-            ok = True
-            for a, b in zip(ref_vals, cur_vals):
-                if abs(float(a) - float(b)) > tolerance:
-                    ok = False
-                    break
-
-            overall_ok = overall_ok and ok
-            metric_results[key] = {"reproducible": ok}
-
-        # Handle extra metrics in current
-        for key in current_results:
-            if key not in reference_results:
-                overall_ok = False
-                metric_results[key] = {
-                    "reproducible": False,
-                    "issues": ["Missing in reference results"],
-                }
-
+        _validate_run_id(reference_run_id)
+        _validate_run_id(current_run_id)
+        tolerance = _tolerance(tolerance)
+        reference = _samples(reference_results, "Reference")
+        current = _samples(current_results, "Current")
+        metrics: Dict[str, Any] = {}
+        for name in sorted(reference.keys() | current.keys()):
+            ref = reference.get(name, [])
+            cur = current.get(name, [])
+            issues: List[str] = []
+            if not ref:
+                issues.append("Missing in reference results")
+            elif not cur:
+                issues.append("Missing in current results")
+            elif len(ref) != len(cur):
+                issues.append("Different array lengths")
+            else:
+                for i, (a, b) in enumerate(zip(ref, cur)):
+                    if not within_tolerance(a, b, tolerance):
+                        issues.append(f"Absolute tolerance exceeded at index {i}")
+                        break
+            metrics[name] = {
+                "reproducible": not issues,
+                "issues": issues,
+                "reference_count": len(ref),
+                "current_count": len(cur),
+            }
         report = ReproducibilityReport(
             reference_run_id=reference_run_id,
             current_run_id=current_run_id,
-            overall_reproducible=overall_ok,
-            metric_results=metric_results,
+            overall_reproducible=all(v["reproducible"] for v in metrics.values()),
+            metric_results=metrics,
+            tolerance=tolerance,
         )
-
-        # Track in history
-        self.validation_history.append(report)
+        self.validation_history.append(deepcopy(report))
         return report
 
     def _validate_deterministic_execution(
         self, run_id: str, audit_trail: AuditTrail
-    ) -> List[ValidationResult]:
+    ) -> List[_ComponentCheck]:
         """Validate deterministic execution."""
         results = []
 
@@ -242,7 +242,7 @@ class ReproducibilityValidator:
             is_active = self.deterministic_env.is_active
 
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="deterministic",
                     check_name="environment_active",
                     passed=is_active,
@@ -261,7 +261,7 @@ class ReproducibilityValidator:
 
             if env_state:
                 results.append(
-                    ValidationResult(
+                    _ComponentCheck(
                         component="deterministic",
                         check_name="state_consistency",
                         passed=True,
@@ -276,7 +276,7 @@ class ReproducibilityValidator:
                 )
             else:
                 results.append(
-                    ValidationResult(
+                    _ComponentCheck(
                         component="deterministic",
                         check_name="state_consistency",
                         passed=False,
@@ -299,7 +299,7 @@ class ReproducibilityValidator:
         except Exception as e:
             logger.error(f"Error in deterministic validation: {e}")
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="deterministic",
                     check_name="validation_error",
                     passed=False,
@@ -316,7 +316,7 @@ class ReproducibilityValidator:
         run_id: str,
         reference_manifest: Optional[VersionManifest],
         audit_trail: AuditTrail,
-    ) -> List[ValidationResult]:
+    ) -> List[_ComponentCheck]:
         """Validate version control."""
         results = []
 
@@ -351,7 +351,7 @@ class ReproducibilityValidator:
             # Check if reference manifest is provided
             if reference_manifest is None:
                 results.append(
-                    ValidationResult(
+                    _ComponentCheck(
                         component="version_control",
                         check_name="reference_available",
                         passed=False,
@@ -369,7 +369,7 @@ class ReproducibilityValidator:
                 # Calculate score based on differences
                 total_components = len(reference_manifest.components)
                 if total_components == 0:
-                    score = 1.0  # No components to compare
+                    score = 0.0  # No components to compare
                 else:
                     unchanged_components = len(
                         comparison["differences"]["components"]["unchanged"]
@@ -377,7 +377,7 @@ class ReproducibilityValidator:
                     score = unchanged_components / total_components
 
                 results.append(
-                    ValidationResult(
+                    _ComponentCheck(
                         component="version_control",
                         check_name="component_consistency",
                         passed=score >= 0.9,  # 90% threshold
@@ -401,7 +401,7 @@ class ReproducibilityValidator:
                 )
 
                 results.append(
-                    ValidationResult(
+                    _ComponentCheck(
                         component="version_control",
                         check_name="reproducibility_verification",
                         passed=verification["overall_reproducible"],
@@ -428,7 +428,7 @@ class ReproducibilityValidator:
         except Exception as e:
             logger.error(f"Error in version control validation: {e}")
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="version_control",
                     check_name="validation_error",
                     passed=False,
@@ -446,16 +446,17 @@ class ReproducibilityValidator:
         reference_results: Optional[Dict[str, Any]],
         current_results: Optional[Dict[str, Any]],
         audit_trail: AuditTrail,
-    ) -> List[ValidationResult]:
+    ) -> List[_ComponentCheck]:
         """
-        Validate statistical consistency between current and reference runs using paired tests.
+        Flag significant differences using independent two-sample Welch tests.
+        A nonsignificant result alone does not establish equivalence.
         Expects both current_results and reference_results to provide arrays for key metrics.
         """
-        results: List[ValidationResult] = []
+        results: List[_ComponentCheck] = []
         try:
             if reference_results is None or current_results is None:
                 results.append(
-                    ValidationResult(
+                    _ComponentCheck(
                         component="statistical",
                         check_name="results_available",
                         passed=False,
@@ -476,8 +477,6 @@ class ReproducibilityValidator:
                 "revenue_series",
             ]
             metric_findings: Dict[str, Any] = {}
-            all_passed = True
-            combined_score = 1.0
 
             for metric in key_metrics:
                 ref = reference_results.get(metric)
@@ -488,11 +487,8 @@ class ReproducibilityValidator:
                     or len(ref) < 2
                     or len(cur) < 2
                 ):
-                    # If unavailable, do not fail the whole validation; just record issue
                     metric_findings[metric] = {"status": "missing_or_insufficient_data"}
-                    combined_score *= 0.9
                     continue
-                # Use two-sample t-test (unpaired) as general case; fallback if sizes differ
                 try:
                     test: StatisticalSummary = (
                         self.statistical_validator.calculate_summary(cur)
@@ -503,10 +499,6 @@ class ReproducibilityValidator:
                     ttest = self.statistical_validator.t_test_two_samples(
                         cur, ref, alpha=0.05, equal_var=False, alternative="two-sided"
                     )
-                    # Pass if not significant
-                    metric_pass = not ttest.is_significant()
-                    all_passed = all_passed and metric_pass
-                    combined_score *= 0.95 if metric_pass else 0.7
                     metric_findings[metric] = {
                         "p_value": ttest.p_value,
                         "significant": ttest.is_significant(),
@@ -516,20 +508,22 @@ class ReproducibilityValidator:
                     }
                 except Exception as e:
                     metric_findings[metric] = {"status": "error", "error": str(e)}
-                    combined_score *= 0.8
 
+            # Each expected series contributes once. Missing and failed tests
+            # cannot count as evidence for a comparable distribution.
+            issues = [
+                k
+                for k, v in metric_findings.items()
+                if v.get("significant") is not False
+            ]
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="statistical",
-                    check_name="paired_consistency_tests",
-                    passed=all_passed,
-                    score=max(0.0, min(1.0, combined_score)),
+                    check_name="result_consistency",
+                    passed=not issues,
+                    score=(len(key_metrics) - len(issues)) / len(key_metrics),
                     details=metric_findings,
-                    issues=[
-                        k
-                        for k, v in metric_findings.items()
-                        if isinstance(v, dict) and v.get("significant") is True
-                    ],
+                    issues=issues,
                 )
             )
 
@@ -544,7 +538,7 @@ class ReproducibilityValidator:
         except Exception as e:
             logger.error(f"Error in statistical validation: {e}")
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="statistical",
                     check_name="validation_error",
                     passed=False,
@@ -557,7 +551,7 @@ class ReproducibilityValidator:
 
     def _validate_audit_trail(
         self, run_id: str, audit_trail: AuditTrail
-    ) -> List[ValidationResult]:
+    ) -> List[_ComponentCheck]:
         """Validate audit trail."""
         results = []
 
@@ -565,7 +559,7 @@ class ReproducibilityValidator:
             # Check if audit trail exists
             if audit_trail is None:
                 results.append(
-                    ValidationResult(
+                    _ComponentCheck(
                         component="audit_trail",
                         check_name="trail_exists",
                         passed=False,
@@ -580,7 +574,7 @@ class ReproducibilityValidator:
             integrity_ok = self.audit_manager.verify_trail_integrity(audit_trail)
 
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="audit_trail",
                     check_name="integrity",
                     passed=integrity_ok,
@@ -601,7 +595,7 @@ class ReproducibilityValidator:
             completeness_score = min(1.0, event_count / min_expected_events)
 
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="audit_trail",
                     check_name="completeness",
                     passed=completeness_score >= 0.8,
@@ -627,7 +621,7 @@ class ReproducibilityValidator:
             error_score = max(0.0, 1.0 - (error_rate * 10))  # Penalize for errors
 
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="audit_trail",
                     check_name="error_rate",
                     passed=error_score >= 0.9,  # Max 1% error rate
@@ -657,7 +651,7 @@ class ReproducibilityValidator:
         except Exception as e:
             logger.error(f"Error in audit trail validation: {e}")
             results.append(
-                ValidationResult(
+                _ComponentCheck(
                     component="audit_trail",
                     check_name="validation_error",
                     passed=False,
@@ -670,7 +664,7 @@ class ReproducibilityValidator:
         return results
 
     def _calculate_overall_score(
-        self, component_results: Dict[str, List[ValidationResult]]
+        self, component_results: Dict[str, List[_ComponentCheck]]
     ) -> float:
         """Calculate overall reproducibility score."""
         overall_score = 0.0
@@ -689,7 +683,7 @@ class ReproducibilityValidator:
         return overall_score
 
     def _generate_recommendations(
-        self, component_results: Dict[str, List[ValidationResult]]
+        self, component_results: Dict[str, List[_ComponentCheck]]
     ) -> List[str]:
         """Generate recommendations based on validation results."""
         recommendations = []
@@ -761,96 +755,98 @@ class ReproducibilityValidator:
     def save_report(
         self, report: ReproducibilityReport, filename: Optional[str] = None
     ) -> str:
-        """Save minimal reproducibility report to disk and return file path."""
+        """Save a validated report. Default file names are unique even within one tick."""
+        record = ReproducibilityReport.from_dict(report.to_dict())
+        payload = json.dumps(record.to_dict(), indent=2, allow_nan=False) + "\n"
+        auto = filename is None
         if filename is None:
-            filename = f"report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+            filename = (
+                f"report_{record.validation_timestamp:%Y%m%d_%H%M%S}_{uuid4().hex}.json"
+            )
         report_path = self.storage_path / filename
-        with open(report_path, "w") as f:
-            json.dump(report.to_dict(), f, indent=2)
+        with report_path.open("x" if auto else "w", encoding="utf-8") as f:
+            f.write(payload)
         return str(report_path)
 
     def load_report(self, filename: str) -> Optional[ReproducibilityReport]:
-        """Load a minimal reproducibility report from disk."""
-        report_path = self.storage_path / filename
+        """Return None for an unreadable or inconsistent report, with a diagnostic."""
         try:
-            with open(report_path) as f:
-                data = json.load(f)
-            return ReproducibilityReport(
-                reference_run_id=data.get("reference_run_id"),
-                current_run_id=data.get("current_run_id"),
-                overall_reproducible=bool(data.get("overall_reproducible", False)),
-                metric_results=data.get("metric_results", {}),
-            )
-        except Exception as e:
-            logger.error(f"Failed to load reproducibility report {filename}: {e}")
+            text = (self.storage_path / filename).read_text(encoding="utf-8")
+            return ReproducibilityReport.from_dict(json.loads(text))
+        except (OSError, TypeError, ValueError) as exc:
+            logger.error("Failed to load reproducibility report %s: %s", filename, exc)
             return None
 
     def list_reports(self) -> List[str]:
-        """List all available reproducibility reports."""
-        return [f.name for f in self.storage_path.glob("*.json")]
+        return sorted(p.name for p in self.storage_path.glob("*.json") if p.is_file())
 
     def get_validation_history(self) -> List[ReproducibilityReport]:
-        """Return in-memory validation history."""
-        return list(self.validation_history)
+        return deepcopy(self.validation_history)
 
     def clear_validation_history(self) -> None:
-        """Clear in-memory validation history (does not affect files)."""
         self.validation_history.clear()
 
     def compare_reports(
         self, report1: ReproducibilityReport, report2: ReproducibilityReport
     ) -> Dict[str, Any]:
-        """
-        Compare two reproducibility reports.
+        """Describe metric pass fractions, comparing only matching protocols.
 
-        Args:
-            report1: First report
-            report2: Second report
-
-        Returns:
-            Dictionary with comparison results
+        Each metric counts once. Deltas are undefined without the same named
+        reference run, metric set, reference lengths and absolute tolerance.
         """
-        comparison = {
-            "run_ids": [report1.run_id, report2.run_id],
-            "timestamps": [
-                report1.timestamp.isoformat(),
-                report2.timestamp.isoformat(),
-            ],
-            "overall_scores": [report1.overall_score, report2.overall_score],
-            "score_difference": report2.overall_score - report1.overall_score,
-            "component_comparisons": {},
+        reports = [
+            ReproducibilityReport.from_dict(r.to_dict()) for r in (report1, report2)
+        ]
+        a, b = reports
+        names = sorted(a.metric_results.keys() | b.metric_results.keys())
+        comparable = (
+            a.reference_run_id is not None
+            and a.reference_run_id == b.reference_run_id
+            and a.tolerance is not None
+            and a.tolerance == b.tolerance
+            and a.metric_results.keys() == b.metric_results.keys()
+            and all(
+                a.metric_results[k].get("reference_count") is not None
+                and a.metric_results[k]["reference_count"]
+                == b.metric_results[k].get("reference_count")
+                for k in names
+            )
+        )
+        fractions = [
+            sum(v["reproducible"] for v in r.metric_results.values())
+            / len(r.metric_results)
+            for r in reports
+        ]
+        comparisons = {}
+        for name in names:
+            flags = [
+                r.metric_results.get(name, {}).get("reproducible") for r in reports
+            ]
+            difference = int(flags[1]) - int(flags[0]) if comparable else None
+            comparisons[name] = {
+                "scores": flags,
+                "difference": difference,
+                "improved": difference > 0 if difference is not None else None,
+            }
+        return {
+            "run_ids": [r.current_run_id for r in reports],
+            "reference_run_ids": [r.reference_run_id for r in reports],
+            "timestamps": [r.validation_timestamp.isoformat() for r in reports],
+            "tolerances": [r.tolerance for r in reports],
+            "comparable": comparable,
+            "overall_scores": fractions,
+            "score_difference": fractions[1] - fractions[0] if comparable else None,
+            "component_comparisons": comparisons,
         }
 
-        # Compare components
-        all_components = set(report1.components.keys()) | set(report2.components.keys())
-
-        for component in all_components:
-            comp1 = report1.components.get(component, [])
-            comp2 = report2.components.get(component, [])
-
-            # Calculate average scores
-            score1 = sum(r.score for r in comp1) / len(comp1) if comp1 else 0.0
-            score2 = sum(r.score for r in comp2) / len(comp2) if comp2 else 0.0
-
-            comparison["component_comparisons"][component] = {
-                "scores": [score1, score2],
-                "difference": score2 - score1,
-                "improved": score2 > score1,
-            }
-
-        return comparison
-
     def set_validation_weights(self, weights: Dict[str, float]) -> None:
-        """
-        Set validation weights for components.
-
-        Args:
-            weights: Dictionary of component weights
-        """
-        # Validate weights sum to 1.0
-        total_weight = sum(weights.values())
-        if abs(total_weight - 1.0) > 0.01:
-            raise ValueError(f"Weights must sum to 1.0, got {total_weight}")
-
-        self.weights.update(weights)
-        logger.info(f"Updated validation weights: {self.weights}")
+        """Replace the diagnostic weights. This does not relax any metric comparison."""
+        allowed = {"deterministic", "version_control", "statistical", "audit_trail"}
+        if not set(weights) <= allowed:
+            raise ValueError(f"Expected weights for a subset of {sorted(allowed)}")
+        values = {key: finite_number(value, key) for key, value in weights.items()}
+        if any(v < 0 or v > 1 for v in values.values()) or not math.isclose(
+            sum(values.values()), 1.0
+        ):
+            raise ValueError("Component weights must be nonnegative and sum to 1")
+        self.weights = values

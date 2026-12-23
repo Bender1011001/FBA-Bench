@@ -167,8 +167,8 @@ combine-as-imports = true
 order-by-type = true
 
 [tool.mypy]
-python_version = "3.9"
-# Staged typing: keep mypy as a useful, passing gate while we incrementally add types.
+python_version = "3.10"
+# The advisory and strict checks both target the minimum supported interpreter.
 # Use `mypy_strict.ini` (and `make type-check-strict`) for stricter enforcement.
 strict = false
 warn_return_any = false

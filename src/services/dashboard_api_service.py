@@ -8,18 +8,95 @@ Provides the data foundation for all research tools and dashboards.
 
 from __future__ import annotations
 
+import logging
+from copy import deepcopy
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TypedDict
 
 from fastapi import FastAPI
-from money import Money
+from fba_bench_core.money import Money
 
 from fba_bench_core.event_bus import EventBus
+from fba_events.agent import AgentDecisionEvent
+from fba_events.bus import SubscriptionHandle
 from fba_events.competitor import CompetitorPricesUpdated
 from fba_events.pricing import ProductPriceUpdated, SetPriceCommand
 from fba_events.sales import SaleOccurred
 from fba_events.time_events import TickEvent
-from fba_events.agent import AgentDecisionEvent
+
+logger = logging.getLogger(__name__)
+
+
+class _Product(TypedDict):
+    price: str
+    previous_price: str
+    last_updated: str
+    update_count: int
+    price_change_pct: float
+    last_agent: str | None
+    arbitration_notes: str | None
+
+
+class _Agent(TypedDict):
+    command_count: int
+    last_command_time: str | None
+    strategy: str
+    total_price_changes_cents: int
+    avg_price_change_pct: float
+    last_reasoning: str
+    last_tool_calls: list[dict[str, Any]]
+    llm_usage: dict[str, Any]
+    recent_events: list[str]
+    financials: dict[str, float]
+
+
+class _FinancialSummary(TypedDict):
+    """Financial amounts are in cents. The margin is a percentage, conversion a ratio."""
+
+    total_revenue: int
+    total_profit: int
+    total_fees: int
+    total_units_sold: int
+    total_transactions: int
+    average_order_value: float
+    profit_margin_pct: float
+    conversion_rate: float
+
+
+class _EventStats(TypedDict):
+    events_processed: int
+    events_per_second: float
+    last_event_time: str | None
+
+
+class _SnapshotMetadata(TypedDict):
+    service_version: str
+    snapshot_generation: int
+    data_freshness_ms: int
+
+
+class _State(TypedDict):
+    current_tick: int
+    simulation_time: str | None
+    last_update: str | None
+    uptime_seconds: int
+    start_time: str | None
+    products: dict[str, _Product]
+    competitors: dict[str, dict[str, str | float | bool]]
+    market_summary: dict[str, Any]
+    sales_history: list[dict[str, Any]]
+    financial_summary: _FinancialSummary
+    agents: dict[str, _Agent]
+    command_history: list[dict[str, Any]]
+    command_stats: dict[str, float]
+    event_stats: _EventStats
+    metadata: _SnapshotMetadata
+
+
+def _event_instant(event: dict[str, Any]) -> datetime:
+    # Simulation records written without an offset use the UTC clock.
+    stamp = datetime.fromisoformat(event["timestamp"])
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=timezone.utc)
 
 
 class DashboardAPIService:
@@ -57,7 +134,8 @@ class DashboardAPIService:
         self.fee_aggregator = fee_aggregator
 
         # Core simulation state
-        self.simulation_state = {
+        self._subscriptions: list[SubscriptionHandle] = []
+        self.simulation_state: _State = {
             # Time and ticks
             "current_tick": 0,
             "simulation_time": None,
@@ -114,38 +192,42 @@ class DashboardAPIService:
         if self.is_running:
             return
 
-        print("🚀 Starting DashboardAPIService...")
+        bindings = (
+            (TickEvent, self._handle_tick_event),
+            (SaleOccurred, self._handle_sale_occurred),
+            (CompetitorPricesUpdated, self._handle_competitor_prices_updated),
+            (ProductPriceUpdated, self._handle_product_price_updated),
+            (SetPriceCommand, self._handle_set_price_command),
+            (AgentDecisionEvent, self._handle_agent_decision_event),
+        )
+        try:
+            for selector, handler in bindings:
+                self._subscriptions.append(
+                    await self.event_bus.subscribe(selector, handler)
+                )
+            if self.fee_aggregator is not None:
+                await self.fee_aggregator.start(self.event_bus)
+        except BaseException:
+            await self._unsubscribe()
+            raise
+        if self.simulation_state["start_time"] is None:
+            self.simulation_state["start_time"] = datetime.now(timezone.utc).isoformat()
         self.is_running = True
-        self.simulation_state["start_time"] = datetime.now(timezone.utc).isoformat()
+        logger.info("Dashboard subscribed to simulation events")
 
-        # Subscribe to all major events (use class-based selectors for canonical EventBus)
-        await self.event_bus.subscribe(TickEvent, self._handle_tick_event)
-        await self.event_bus.subscribe(SaleOccurred, self._handle_sale_occurred)
-        await self.event_bus.subscribe(
-            CompetitorPricesUpdated, self._handle_competitor_prices_updated
-        )
-        await self.event_bus.subscribe(
-            ProductPriceUpdated, self._handle_product_price_updated
-        )
-        await self.event_bus.subscribe(SetPriceCommand, self._handle_set_price_command)
-        await self.event_bus.subscribe(
-            AgentDecisionEvent, self._handle_agent_decision_event
-        )
-
-        # Start fee aggregator if provided (it subscribes to SaleOccurred itself)
-        if self.fee_aggregator is not None:
-            await self.fee_aggregator.start(self.event_bus)
-
-        print("✅ DashboardAPIService started and subscribed to EventBus")
+    async def _unsubscribe(self) -> None:
+        while self._subscriptions:
+            await self.event_bus.unsubscribe(self._subscriptions.pop())
 
     async def stop(self) -> None:
-        """Stop the dashboard API service."""
+        """Detach the dashboard and its fee collector without clearing saved totals."""
         if not self.is_running:
             return
-
-        print("🛑 Stopping DashboardAPIService...")
+        await self._unsubscribe()
+        if self.fee_aggregator is not None:
+            await self.fee_aggregator.stop()
         self.is_running = False
-        print("✅ DashboardAPIService stopped")
+        logger.info("Dashboard stopped")
 
     def get_simulation_snapshot(self) -> Dict[str, Any]:
         """
@@ -171,10 +253,19 @@ class DashboardAPIService:
                 self.events_processed_count / self.simulation_state["uptime_seconds"], 2
             )
 
-        return dict(self.simulation_state)
+        last_event = self.simulation_state["event_stats"]["last_event_time"]
+        if last_event:
+            age = (now - datetime.fromisoformat(last_event)).total_seconds()
+            self.simulation_state["metadata"]["data_freshness_ms"] = max(
+                0, int(age * 1000)
+            )
+        return deepcopy(dict(self.simulation_state))
 
     def get_recent_events(
-        self, event_type: str = None, limit: int = 20, since_tick: int = None
+        self,
+        event_type: str | None = None,
+        limit: int = 20,
+        since_tick: int | None = None,
     ) -> List[Dict[str, Any]]:
         """
         Get recent events of specified type.
@@ -187,37 +278,28 @@ class DashboardAPIService:
         Returns:
             List of recent events
         """
+        if limit <= 0:
+            return []
         if event_type == "sales":
             events = self.simulation_state["sales_history"]
         elif event_type == "commands":
             events = self.simulation_state["command_history"]
         else:
-            # Return mix of recent events
-            events = []
-            events.extend(self.simulation_state["sales_history"])
-            events.extend(self.simulation_state["command_history"])
-            events = sorted(events, key=lambda x: x.get("timestamp", ""))
-
-        # Apply tick filtering if specified
+            events = (
+                self.simulation_state["sales_history"]
+                + self.simulation_state["command_history"]
+            )
         if since_tick is not None:
-            events = [
-                event for event in events if event.get("tick_number", 0) >= since_tick
-            ]
-
-        # Apply limit
-        return events[-limit:] if events else []
+            events = [event for event in events if event["tick_number"] >= since_tick]
+        return deepcopy(sorted(events, key=_event_instant)[-limit:])
 
     async def _handle_tick_event(self, event: TickEvent) -> None:
         """Process TickEvent to update simulation time state."""
         self.simulation_state["current_tick"] = event.tick_number
-        self.simulation_state["simulation_time"] = event.simulation_time.isoformat()
-        self.events_processed_count += 1
-        self.simulation_state["event_stats"][
-            "events_processed"
-        ] = self.events_processed_count
-        self.simulation_state["event_stats"]["last_event_time"] = datetime.now(
-            timezone.utc
+        self.simulation_state["simulation_time"] = (
+            event.simulation_time or event.timestamp
         ).isoformat()
+        self._record_event()
 
     async def _handle_sale_occurred(self, event: SaleOccurred) -> None:
         """Process SaleOccurred event to update financial state."""
@@ -271,16 +353,11 @@ class DashboardAPIService:
             recent_sales = self.simulation_state["sales_history"][-20:]  # Last 20 sales
             total_sold = sum(sale["units_sold"] for sale in recent_sales)
             total_demanded = sum(sale["units_demanded"] for sale in recent_sales)
-            if total_demanded > 0:
-                financial["conversion_rate"] = round(total_sold / total_demanded, 3)
+            financial["conversion_rate"] = (
+                round(total_sold / total_demanded, 3) if total_demanded else 0.0
+            )
 
-        self.events_processed_count += 1
-        self.simulation_state["event_stats"][
-            "events_processed"
-        ] = self.events_processed_count
-        self.simulation_state["event_stats"]["last_event_time"] = datetime.now(
-            timezone.utc
-        ).isoformat()
+        self._record_event()
 
     async def _handle_competitor_prices_updated(
         self, event: CompetitorPricesUpdated
@@ -301,7 +378,7 @@ class DashboardAPIService:
             }
 
         # Update market summary
-        self.simulation_state["market_summary"] = dict(event.market_summary)
+        self.simulation_state["market_summary"] = deepcopy(event.market_summary)
 
         # Add competitor analytics
         if event.competitors:
@@ -320,13 +397,7 @@ class DashboardAPIService:
                 }
             )
 
-        self.events_processed_count += 1
-        self.simulation_state["event_stats"][
-            "events_processed"
-        ] = self.events_processed_count
-        self.simulation_state["event_stats"]["last_event_time"] = datetime.now(
-            timezone.utc
-        ).isoformat()
+        self._record_event()
 
     async def _handle_product_price_updated(self, event: ProductPriceUpdated) -> None:
         """Process ProductPriceUpdated event to update canonical product state."""
@@ -350,13 +421,7 @@ class DashboardAPIService:
             product["last_agent"] = event.agent_id
             product["arbitration_notes"] = event.arbitration_notes
 
-        self.events_processed_count += 1
-        self.simulation_state["event_stats"][
-            "events_processed"
-        ] = self.events_processed_count
-        self.simulation_state["event_stats"]["last_event_time"] = datetime.now(
-            timezone.utc
-        ).isoformat()
+        self._record_event()
 
     async def _handle_set_price_command(self, event: SetPriceCommand) -> None:
         """Process SetPriceCommand to track agent activity."""
@@ -380,48 +445,32 @@ class DashboardAPIService:
             ][-self.max_command_history :]
 
         # Update agent tracking
-        if event.agent_id not in self.simulation_state["agents"]:
-            self.simulation_state["agents"][event.agent_id] = {
-                "command_count": 1,
-                "last_command_time": event.timestamp.isoformat(),
-                "strategy": "unknown",  # Will be inferred from behavior
-                "total_price_changes_cents": 0,
-                "avg_price_change_pct": 0,
-            }
-        else:
-            agent = self.simulation_state["agents"][event.agent_id]
-            agent["command_count"] += 1
-            agent["last_command_time"] = event.timestamp.isoformat()
-
-        # Update command stats
+        agent = self._agent(event.agent_id)
+        agent["command_count"] += 1
+        agent["last_command_time"] = event.timestamp.isoformat()
         self.simulation_state["command_stats"]["total_commands"] += 1
+        self._record_event()
 
-        self.events_processed_count += 1
-        self.simulation_state["event_stats"][
-            "events_processed"
-        ] = self.events_processed_count
-        self.simulation_state["event_stats"]["last_event_time"] = datetime.now(
-            timezone.utc
-        ).isoformat()
-
-    async def _handle_agent_decision_event(self, event: AgentDecisionEvent) -> None:
-        """Process AgentDecisionEvent to track agent reasoning and logs."""
-        # Ensure agent entry exists
-        if event.agent_id not in self.simulation_state["agents"]:
-            self.simulation_state["agents"][event.agent_id] = {
+    def _agent(self, agent_id: str) -> _Agent:
+        agents = self.simulation_state["agents"]
+        if agent_id not in agents:
+            agents[agent_id] = {
                 "command_count": 0,
                 "last_command_time": None,
                 "strategy": "unknown",
                 "total_price_changes_cents": 0,
-                "avg_price_change_pct": 0,
+                "avg_price_change_pct": 0.0,
                 "last_reasoning": "",
+                "last_tool_calls": [],
+                "llm_usage": {},
                 "recent_events": [],
                 "financials": {"cash": 0.0, "inventory_value": 0.0, "net_profit": 0.0},
             }
+        return agents[agent_id]
 
-        agent = self.simulation_state["agents"][event.agent_id]
-
-        # Update financials if ledger exists
+    async def _handle_agent_decision_event(self, event: AgentDecisionEvent) -> None:
+        """Keep observed decisions independent of subsequent changes to event payloads."""
+        agent = self._agent(event.agent_id)
         if self.ledger_service:
             try:
                 # Use get_financial_position() which returns Dict[str, Any]
@@ -435,34 +484,34 @@ class DashboardAPIService:
 
                 cash = to_float(pos.get("cash"))
                 inv_val = to_float(pos.get("inventory_value"))
-                equity = to_float(pos.get("total_equity"))
-                capital = to_float(pos.get("owner_equity"))
+                profit = to_float(pos["current_period_profit"])
 
                 agent["financials"] = {
                     "cash": cash,
                     "inventory_value": inv_val,
-                    "net_profit": round(equity - capital, 2),
+                    "net_profit": round(profit, 2),
                 }
             except Exception as e:
                 logger.warning(f"Failed to update agent financials from ledger: {e}")
 
         # Update reasoning and detailed stats
         agent["last_reasoning"] = event.reasoning
-        agent["last_tool_calls"] = event.tool_calls
-        agent["llm_usage"] = event.llm_usage
+        agent["last_tool_calls"] = deepcopy(event.tool_calls)
+        agent["llm_usage"] = deepcopy(event.llm_usage)
 
         # Add to recent events log for this agent
         log_entry = f"[{event.timestamp.strftime('%H:%M:%S')}] Decision: {event.reasoning[:70]}..."
-        if "recent_events" not in agent:
-            agent["recent_events"] = []
         agent["recent_events"].insert(0, log_entry)
         # Keep last 15 events per agent for richer history
         agent["recent_events"] = agent["recent_events"][:15]
 
+        self._record_event()
+
+    def _record_event(self) -> None:
         self.events_processed_count += 1
-        self.simulation_state["event_stats"][
-            "events_processed"
-        ] = self.events_processed_count
+        stats = self.simulation_state["event_stats"]
+        stats["events_processed"] = self.events_processed_count
+        stats["last_event_time"] = datetime.now(timezone.utc).isoformat()
 
     def _money_to_cents(self, money: Money) -> int:
         """Convert Money object to cents for JSON serialization."""
@@ -622,23 +671,30 @@ class FeeMetricsAggregatorService:
       { fee_type: { total_amount: "$x.xx", count: int, average_amount: "$y.yy" } }
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._totals: Dict[str, Money] = {}
         self._counts: Dict[str, int] = {}
-        self._is_running: bool = False
+        self._subscription: SubscriptionHandle | None = None
         self._event_bus: Optional[EventBus] = None
 
     async def start(self, event_bus: EventBus) -> None:
         """Subscribe to SaleOccurred events."""
-        if self._is_running:
+        if self._subscription is not None:
+            if self._event_bus is not event_bus:
+                raise RuntimeError(
+                    "Stop the fee collector before switching event buses"
+                )
             return
+        self._subscription = await event_bus.subscribe(
+            SaleOccurred, self._on_sale_occurred
+        )
         self._event_bus = event_bus
-        await self._event_bus.subscribe(SaleOccurred, self._on_sale_occurred)
-        self._is_running = True
 
     async def stop(self) -> None:
-        """No unsubscribe available on EventBus; flip running flag."""
-        self._is_running = False
+        """Unsubscribe without clearing the accumulated fees."""
+        if self._event_bus is not None and self._subscription is not None:
+            await self._event_bus.unsubscribe(self._subscription)
+        self._subscription = None
         self._event_bus = None
 
     async def _on_sale_occurred(self, event: SaleOccurred) -> None:

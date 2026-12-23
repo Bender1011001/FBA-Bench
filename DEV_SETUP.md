@@ -12,7 +12,7 @@ poetry install --no-interaction --no-ansi
 poetry run python -m pytest tests -ra
 ```
 
-Use a disposable test checkout. The API fixtures create and remove a local SQLite database named `test_shared.db`. Do not point tests at a database containing data you need. The standard checks need no provider accounts, containers or Redis instance.
+Each pytest process uses a separate SQLite database in a temporary directory. The fixtures check the database location before creating tables and close connections at teardown. The standard checks need no provider accounts, containers or Redis instance.
 
 ## Focused checks
 
@@ -22,6 +22,9 @@ Use a disposable test checkout. The API fixtures create and remove a local SQLit
 | T2 clock and scheduled event timeline | `poetry run python -m pytest tests/integration/test_tier2_golden_master.py` |
 | Ledger balances and concurrency | `poetry run python -m pytest tests/unit/test_ledger_integrity.py tests/repro/test_ledger_concurrency.py` |
 | In-memory worker communication and batching | `poetry run python -m pytest tests/unit/test_infrastructure_complete.py` |
+| Metrics and reproducibility reports | `poetry run python -m pytest tests/unit/test_statistical_validator.py tests/unit/test_reproducibility_reports.py` |
+| Dashboard snapshots and delivery | `poetry run python -m pytest tests/unit/test_eventbus_delivery.py tests/unit/test_dashboard_snapshots.py` |
+| Distribution imports | `poetry build -f wheel` followed by `poetry run python -I scripts/check_distribution.py --json` |
 | Saved reference folder structure | `poetry run python scripts/verify_golden_masters.py` |
 
 If `aiohttp` is missing during collection, install the test group with `poetry install --with test`. A passing structural check does not verify the numerical correctness of a stored reference result.

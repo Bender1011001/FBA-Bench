@@ -55,6 +55,7 @@ The advisory type check still reports errors across the wider codebase. The test
 |---|---|
 | Tick generation and simulation events | [Orchestrator](src/fba_bench_core/simulation_orchestrator.py) · [T2 timeline test](tests/integration/test_tier2_golden_master.py) |
 | Decisions, inventory and order fills | [T2 market and model runner](scripts/run_t2_agentic_sim.py) |
+| Reproducibility | [What a repeat tells you](experiments/validation.md) · [Report tests](tests/unit/test_reproducibility_reports.py) |
 | API and visualization | [FastAPI entry point](src/fba_bench_api/main.py) · [Godot project](godot_gui/project.godot) |
 | Development | [Setup](DEV_SETUP.md) · [Contributing](CONTRIBUTING.md) · [Agent guide](AGENTS.md) |
 
