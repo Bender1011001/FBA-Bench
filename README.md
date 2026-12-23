@@ -1,27 +1,34 @@
 # FBA-Bench
 
-FBA-Bench is an experimental e-commerce simulator for evaluating AI agents. It models decisions about prices, order acceptance and inventory. The repository also includes a prompt battery, a FastAPI service and a Godot viewer.
+FBA-Bench is an experimental e-commerce simulator for evaluating AI agents. It models seller decisions about prices, orders and inventory. The repository also includes a prompt battery, a FastAPI service and a Godot viewer.
 
-**How much does a score depend on the simulator?** In a controlled test, doubling the starting price barely changed the fraction of orders filled. The T2 runner generates customer price limits around the seller's current price. When we held the offers fixed instead, the higher price filled zero orders.
+## Does a higher price cost the seller orders?
 
-## Reproduce the pricing test
+In the original T2 market, raising the price also raises the simulated customers' budgets. The seller can double its price and still fill about half of all orders. A new optional setting, `market_reference_price`, keeps customer budgets and competitors tied to an independent value.
 
-Run these commands from a checkout with Python 3.10 or later. Both checks use the standard library and run offline.
+![With 37,959 offers per condition, the seller-relative rule stays near 50% while the fixed market falls from 100% at 9 to 0.26% at 11.](experiments/t2_price_response.svg)
+
+Each plotted condition uses the same 32 seeds, one product and 30 days per seed. The seller requests every order. At a price of 10 the two rules fill the same 19,035 orders. At 11, the fixed market fills 100. A small fraction of customer budgets round up to 11.00.
+
+These curves describe [the T2 runner](scripts/run_t2_agentic_sim.py). They do not measure real demand or the performance of an AI model. Omitting the new setting preserves the original behavior.
+
+## Reproduce the results offline
+
+Use Python 3.10 or later from the repository root. The three commands require only the standard library. No account, model calls or live service are needed.
 
 ```sh
+python scripts/price_response.py --check
 python scripts/price_anchor_check.py --check
 python scripts/audit_t2_records.py --check
 ```
 
-| Seller price | Customer limits generated around | Filled orders | Fill rate |
-|---:|---:|---:|---:|
-| 10 | 10 | 19,020 / 37,895 | 50.19% |
-| 20 | 20 | 18,969 / 37,895 | 50.06% |
-| 20 | 10, replayed from the first condition | 0 / 37,895 | 0.00% |
+| Check | What you can inspect |
+|---|---|
+| [Price sweep](analysis_example.ipynb) | Ten prices under both rules, seeds 32–63. The [saved rows](experiments/t2_price_response.json) regenerate the figure. |
+| [Original control](experiments/README.md#why-double-the-starting-price) | Seeds 0–31. Replaying the original offers at twice the price produces zero fills. |
+| [Run inventory](experiments/t2_inventory.json) | Match saved summaries to individual results and flag absent outputs and recorded errors. |
 
-Each condition uses the same 32 seeds, 30 days per seed, one product, ample stock and a policy that requests every order. This measures a property of [one market model](scripts/run_t2_agentic_sim.py). The exercise does not estimate real demand or compare AI models.
-
-[Experimental design](experiments/README.md) · [Per-seed counts](experiments/t2_price_anchor.json) · [Regression tests](tests/unit/test_public_checks.py)
+The [experiment notes](experiments/README.md) explain how to set a reference per product. Add `--json` to each command for its full results.
 
 ## Reading the saved runs
 

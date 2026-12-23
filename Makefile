@@ -21,7 +21,7 @@ lint:
 	$(POETRY) run ruff check --ignore E501,E402,F811,F401,F841,F821,E722,E741,E721,E712 src tests
 
 format-check:
-	$(POETRY) run black --check src tests scripts/price_anchor_check.py scripts/audit_t2_records.py infrastructure/distributed_event_bus.py
+	$(POETRY) run black --check src tests scripts/price_response.py scripts/price_anchor_check.py scripts/audit_t2_records.py infrastructure/distributed_event_bus.py
 
 format-fix:
 	$(POETRY) run black src tests
@@ -101,6 +101,7 @@ ci-local:
 	$(MAKE) lint
 	$(MAKE) format-check
 	$(MAKE) type-check
+	$(POETRY) run python scripts/price_response.py --check
 	$(POETRY) run python scripts/price_anchor_check.py --check
 	$(POETRY) run python scripts/audit_t2_records.py --check
 	$(POETRY) run python -m pytest tests -ra

@@ -1,10 +1,18 @@
+import asyncio
 import os
 import sys
+from tempfile import TemporaryDirectory
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-# Add src to sys.path immediately to ensure imports work
+# Database engines capture settings when the application modules are imported.
+# Give each pytest process its own SQLite file before either settings alias is read.
+_DB_DIRECTORY = TemporaryDirectory(prefix="fba-bench-pytest-")
+DB_PATH = Path(_DB_DIRECTORY.name).resolve() / "session.sqlite3"
+_TEST_URL = f"sqlite:///{DB_PATH.as_posix()}"
+os.environ.update(TESTING="true", DATABASE_URL=_TEST_URL, FBA_BENCH_DB_URL=_TEST_URL)
+
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import pytest
@@ -18,18 +26,23 @@ from fba_bench_api.models.user import User
 
 
 def pytest_configure(config):
-    """Pytest hook to add src to sys.path early in test session."""
-    # sys.path is already updated at module level, but we set env var here
-    os.environ["TESTING"] = "true"
+    """Do not create or drop tables through an engine cached before test setup."""
+    if (
+        engine.url.get_backend_name() != "sqlite"
+        or engine.url.database != DB_PATH.as_posix()
+    ):
+        raise pytest.UsageError(
+            "Expected a temporary SQLite database. Run pytest in a fresh process."
+        )
 
 
-TEST_DB = "test_shared.db"
-DB_PATH = Path(TEST_DB)
-
-if DB_PATH.exists():
-    DB_PATH.unlink()
-
-os.environ["DATABASE_URL"] = f"sqlite:///./{TEST_DB}"
+def pytest_unconfigure(config):
+    """Release SQLite connections before removing this process's temporary directory."""
+    engine.dispose()
+    async_db = sys.modules.get("fba_bench_api.core.database_async")
+    if async_db is not None:
+        asyncio.run(async_db.async_engine.dispose())
+    _DB_DIRECTORY.cleanup()
 
 
 @pytest.fixture(scope="session")
@@ -61,13 +74,6 @@ def setup_database():
 
     Base.metadata.create_all(bind=engine)
     yield
-    Base.metadata.drop_all(bind=engine)
-    engine.dispose()
-    if DB_PATH.exists():
-        try:
-            DB_PATH.unlink()
-        except PermissionError:
-            pass  # Windows lock
 
 
 @pytest.fixture(scope="function")
@@ -86,11 +92,8 @@ def db_session():
 @pytest.fixture(autouse=True)
 def clean_db(db_session):
     """Clean users table before each test."""
-    try:
-        db_session.execute(text("DELETE FROM users"))
-        db_session.commit()
-    except Exception:
-        pass  # Table may not exist yet
+    db_session.execute(text("DELETE FROM users"))
+    db_session.commit()
 
 
 @pytest.fixture

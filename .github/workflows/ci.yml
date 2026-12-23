@@ -20,6 +20,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -S scripts/price_anchor_check.py --check
+      - run: python -S scripts/price_response.py --check
       - run: python -S scripts/audit_t2_records.py --check
 
   backend:
@@ -27,7 +28,6 @@ jobs:
     timeout-minutes: 20
     env:
       TESTING: "true"
-      DATABASE_URL: sqlite:///./test_shared.db
       OTEL_SDK_DISABLED: "true"
     strategy:
       matrix:
@@ -71,7 +71,7 @@ jobs:
       - name: Run ruff check
         run: make lint
 
-      - run: poetry run ruff check scripts/price_anchor_check.py scripts/audit_t2_records.py
+      - run: poetry run ruff check scripts/price_response.py scripts/price_anchor_check.py scripts/audit_t2_records.py
 
       - name: Run formatting check
         run: make format-check

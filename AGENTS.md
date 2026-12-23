@@ -5,11 +5,12 @@ This is an experimental e-commerce simulator for evaluating AI agents. Start wit
 ## Verify from a fresh checkout
 
 ```sh
+python scripts/price_response.py --check
 python scripts/price_anchor_check.py --check
 python scripts/audit_t2_records.py --check
 ```
 
-These use Python 3.10+ and the standard library. Add `--json` for row-level results. The second check compares the recorded classifications, including failures. Keep the original model records intact.
+These use Python 3.10+ and the standard library. Add `--json` for row-level results. The first check reproduces the fixed-market sweep. The second preserves the historical pricing control. The third compares the recorded classifications, including failures. Keep the original model records intact.
 
 For the full suite use Python 3.12, Poetry 2.4.1 and the [development setup](DEV_SETUP.md). Run `poetry run python -m pytest tests -ra`. Use `make ci-local` for the broader checks including a local site build. Provider runs can spend money. Keep credentials out of the checkout, generated reports and commits.
 

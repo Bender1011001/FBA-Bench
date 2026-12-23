@@ -24,6 +24,7 @@ EXPECTED_EVENTS = [
 ]
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_tier2_tick_schedule_and_snapshot(tmp_path, monkeypatch):
     """Verify timing and serialization, without claiming to simulate the economic impacts."""

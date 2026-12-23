@@ -50,7 +50,7 @@ sys.path.insert(0, _repo_root)
 # when running this module as a script.
 sys.path.insert(0, os.path.join(_repo_root, "src"))
 
-from integration_tests import IntegrationTestConfig, logger
+logger = logging.getLogger(__name__)
 
 # Optional import: demo scenarios rely on agent_runners; skip gracefully if unavailable
 try:
@@ -64,7 +64,7 @@ except Exception:
 class IntegrationTestRunner:
     """Main integration test runner for FBA-Bench."""
 
-    def __init__(self, config: IntegrationTestConfig):
+    def __init__(self, config: Any):
         self.config = config
         self.results = {}
         self.start_time = None
@@ -676,7 +676,10 @@ def setup_logging(verbose: bool = False):
 async def main():
     """Main entry point for integration test runner."""
 
-    parser = argparse.ArgumentParser(description="FBA-Bench Integration Test Runner")
+    parser = argparse.ArgumentParser(
+        description="Historical model runner. For offline tests use python -m pytest tests/integration.",
+        epilog="The original demo package is not included in this checkout. See integration_tests/README.md.",
+    )
     parser.add_argument("--quick", action="store_true", help="Run quick tests only")
     parser.add_argument(
         "--performance", action="store_true", help="Run performance benchmarks only"
@@ -705,6 +708,14 @@ async def main():
     parser.add_argument("--time-acceleration", type=float, default=None, help="Override SimulationConfig.time_acceleration; sets SIM_TIME_ACCELERATION env.")
 
     args = parser.parse_args()
+    try:
+        from integration_tests import IntegrationTestConfig
+    except ImportError:
+        parser.error(
+            "The historical IntegrationTestConfig package is absent. "
+            "Run python -m pytest tests/integration for the offline simulation check "
+            "or python scripts/price_response.py --check for the T2 experiment."
+        )
 
     # Default to --all if no specific option provided
     if not any([args.quick, args.performance, args.tier1, args.demo, args.report, args.tier]):

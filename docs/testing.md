@@ -1,65 +1,32 @@
-# Testing
+# Testing FBA-Bench
 
-This repo uses pytest and a Makefile to standardize local and CI runs.
+Use Python 3.12 and Poetry 2.4.1 for local development. Run commands from the repository root. The normal suite and the three [offline experiment checks](../experiments/README.md) do not need model credentials.
 
-## Quick Commands
-
-Install:
-```bash
+```sh
+poetry check --lock
 poetry install
+poetry run python -m pytest tests -ra
 ```
 
-Unit tests (fast):
-```bash
-make test-unit
-```
+## Choose a check
 
-Contracts:
-```bash
-make test-contracts
-```
+| Command | Coverage |
+|---|---|
+| `poetry run python -m pytest tests/unit` | Services, adapters, event handling and offline controls |
+| `make test-contracts` | Contract tests |
+| `poetry run python -m pytest -m integration -v` | Simulated tick timing and event snapshot |
+| `make test-all` | Full suite with coverage reports |
+| `make verify-golden` | Presence and structure of saved reference artifacts |
+| `make ci-local` | Lock, install, lint, formatting, advisory types, experiment checks, tests, reference files and local site generation |
 
-Full suite + coverage gate:
-```bash
-make test-all
-```
-Note: `make test-all` is currently a heavier/legacy target; CI runs a curated fast unit+contract suite for stability.
+The site generator updates local files under `docs/`. Review generated changes separately from source edits. Verifying an archived result's structure does not rerun the original model evaluation.
 
-## Markers
+## Database isolation
 
-Pytest markers are used to keep the default run fast:
-- `unit`: fast, deterministic tests
-- `integration`: tests that require external services or slower end-to-end paths
-- `contracts`: schema/contract checks
-- `validation`: consistency checks across configs and outputs
-- `performance`: benchmarks and stress checks
+[The pytest configuration](../tests/conftest.py) sets both database URL aliases before importing the application's database engines. Each process uses SQLite in its own temporary directory. The fixture checks the bound engine before creating tables. The [session regression test](../tests/unit/test_session_database.py) verifies that both API engines refer to that location.
 
-Run integration explicitly:
-```bash
-poetry run pytest -m integration -v
-```
+## Code quality
 
-## Golden Masters
+Run `make lint` and `make format-check` before committing. `make type-check` reports outstanding type errors without blocking the rest of the checks. `make type-check-strict` exits with the type checker's status.
 
-Golden master verification:
-```bash
-make verify-golden
-```
-
-## Lint / Format / Types
-
-Lint:
-```bash
-make lint
-```
-
-Format:
-```bash
-make format-fix
-make format-check
-```
-
-Type checking (currently strict, but may require staged adoption depending on repo state):
-```bash
-make type-check
-```
+The older commands under [integration_tests/](../integration_tests/README.md) depended on a separate model runner. Use the pytest integration marker for the current offline suite.

@@ -1,8 +1,33 @@
 # T2 pricing control and saved records
 
+## A market independent of the seller's price
+
+Use the optional `market_reference_price` on a product in the T2 settings. The following example shows one product in the settings list.
+
+```yaml
+products:
+  - sku: sample
+    name: Sample
+    cost: 2
+    price: 11
+    market_reference_price: 10
+    stock: 100000
+    daily_demand: 40
+```
+
+The seller asks 11. The market draws customer budgets between 9 and 11, rounds to cents and centers competitor prices on 10. A later seller price change affects the price check on an order but leaves the reference at 10. Products without a reference retain the historical rule of centering future draws on the current seller price. A configured reference must be finite and at least 0.01. The model runner records explicit references by product in `benchmark_info.market_reference_prices`.
+
+The [price sweep](../scripts/price_response.py) uses 32 additional seeds (32–63). It runs ten prices under each rule. Each seed covers 30 days, one product and no random events or restocking. Orders are requested in full, with ample starting stock. The checks reject unmatched quantities, products or order IDs. They also compare every customer limit and competitor price across the fixed-market runs, and verify that both rules produce identical draws at the control price.
+
+![Order fill rates in the two markets](t2_price_response.svg)
+
+At 11, an unrounded budget above 10.995 rounds to 11.00. The final 0.005 of a uniform interval of width 2 accounts for approximately 0.25% of all offers. The runner accepts 100 of 37,959 (0.26%). At 20, no fixed-market offer qualifies. This is a property of the assumed distribution. It provides no evidence about real price elasticity or profitability.
+
+Run `python scripts/price_response.py --check` to recompute all [per-seed counts](t2_price_response.json) and the SVG. Use `--json` to inspect the rows or `--write` to replace the two generated files after a deliberate change. The [executed notebook](../analysis_example.ipynb) walks through the controls. The [market tests](../tests/unit/test_t2_market_reference.py) also check repricing within a run and mixes of fixed and seller-relative products.
+
 ## Why double the starting price?
 
-An independent set of customer budgets should put a ceiling on what buyers will pay. The [T2 runner](../scripts/run_t2_agentic_sim.py) instead draws an order's maximum price between 90% and 110% of the product's current price and rounds to cents. Competitor prices also move with the seller. This makes it difficult to interpret a high return as evidence of pricing skill.
+An independent set of customer budgets should put a ceiling on what buyers will pay. Under the historical rule, the [T2 runner](../scripts/run_t2_agentic_sim.py) draws an order's maximum price between 90% and 110% of the product's current price and rounds to cents. Competitor prices also move with the seller. This makes it difficult to interpret a high return as evidence of pricing skill.
 
 [The test](../scripts/price_anchor_check.py) uses the same `MarketSim` class as the model runner. It sets the starting price before the first offer and keeps it fixed. It exercises the runner's daily order generation, competitor updates, price checks and stock accounting. There are no model calls.
 

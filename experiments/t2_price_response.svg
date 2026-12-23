@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 464" role="img" aria-labelledby="t d">
+<title id="t">How do higher seller prices change the order fill rate?</title>
+<desc id="d">Customer budgets tied to seller price keep fills near half. The fixed market falls as price rises.</desc>
+<rect width="960" height="464" rx="16" fill="#101f30"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#f3f7fc">
+<text x="34" y="45" font-size="25" font-weight="700">What happens when the seller raises the price?</text>
+<text x="34" y="75" font-size="16" fill="#b7c8d9">37,959 offers per condition across 32 paired seeds. All orders requested.</text>
+<path d="M97 116h30" stroke="#f7be65" stroke-width="4"/>
+<text x="136" y="121" font-size="16">Market follows seller</text>
+<path d="M354 116h30" stroke="#54ddcf" stroke-width="4"/>
+<text x="393" y="121" font-size="16">Market fixed at 10</text>
+<path d="M92 376.0H642" stroke="#35485c"/>
+<text x="78" y="381.0" text-anchor="end" font-size="14" fill="#bdccdb">0%</text>
+<path d="M92 320.0H642" stroke="#35485c"/>
+<text x="78" y="325.0" text-anchor="end" font-size="14" fill="#bdccdb">25%</text>
+<path d="M92 264.0H642" stroke="#35485c"/>
+<text x="78" y="269.0" text-anchor="end" font-size="14" fill="#bdccdb">50%</text>
+<path d="M92 208.0H642" stroke="#35485c"/>
+<text x="78" y="213.0" text-anchor="end" font-size="14" fill="#bdccdb">75%</text>
+<path d="M92 152.0H642" stroke="#35485c"/>
+<text x="78" y="157.0" text-anchor="end" font-size="14" fill="#bdccdb">100%</text>
+<text x="92.0" y="403" font-size="15" text-anchor="middle">9</text>
+<text x="229.5" y="403" font-size="15" text-anchor="middle">9.5</text>
+<text x="367.0" y="403" font-size="15" text-anchor="middle">10</text>
+<text x="504.5" y="403" font-size="15" text-anchor="middle">10.5</text>
+<text x="642.0" y="403" font-size="15" text-anchor="middle">11</text>
+<text x="367" y="434" text-anchor="middle" font-size="16" fill="#bdccdb">Seller price</text>
+<polyline points="92.0,263.6 160.8,263.6 229.5,263.6 298.2,263.7 367.0,263.7 435.8,263.7 504.5,263.7 573.2,263.7 642.0,263.7" stroke-width="3" stroke="#f7be65" fill="none"/>
+<rect x="87.0" y="258.6" width="10" height="10" fill="#f7be65"/>
+<rect x="155.8" y="258.6" width="10" height="10" fill="#f7be65"/>
+<rect x="224.5" y="258.6" width="10" height="10" fill="#f7be65"/>
+<rect x="293.2" y="258.7" width="10" height="10" fill="#f7be65"/>
+<rect x="362.0" y="258.7" width="10" height="10" fill="#f7be65"/>
+<rect x="430.8" y="258.7" width="10" height="10" fill="#f7be65"/>
+<rect x="499.5" y="258.7" width="10" height="10" fill="#f7be65"/>
+<rect x="568.2" y="258.7" width="10" height="10" fill="#f7be65"/>
+<rect x="637.0" y="258.7" width="10" height="10" fill="#f7be65"/>
+<polyline points="92.0,152.0 160.8,179.7 229.5,207.4 298.2,236.2 367.0,263.7 435.8,291.6 504.5,318.8 573.2,347.2 642.0,375.4" stroke-width="3" stroke="#54ddcf" fill="none"/>
+<circle cx="92.0" cy="152.0" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<circle cx="160.8" cy="179.7" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<circle cx="229.5" cy="207.4" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<circle cx="298.2" cy="236.2" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<circle cx="367.0" cy="263.7" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<circle cx="435.8" cy="291.6" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<circle cx="504.5" cy="318.8" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<circle cx="573.2" cy="347.2" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<circle cx="642.0" cy="375.4" r="4.5" stroke="#54ddcf" stroke-width="3" fill="#101f30"/>
+<rect x="684" y="115" width="242" height="286" rx="12" fill="#1c3047"/>
+<text x="706" y="155" font-size="19" font-weight="600">At a price of 20</text>
+<path d="M706 174h195" stroke="#485d70"/>
+<text x="706" y="211" font-size="16">Market follows seller</text>
+<text x="706" y="255" font-size="34" fill="#f7be65" font-weight="bold">50.00%</text>
+<text x="706" y="305" font-size="16">Market fixed at 10</text>
+<text x="706" y="349" font-size="34" fill="#54ddcf" font-weight="bold">0.00%</text>
+</g></svg>

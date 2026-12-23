@@ -22,21 +22,24 @@ SEEDS = 32
 UNITS = 100_000
 
 
-def market(seed: int, price: int) -> MarketSim:
+def market(
+    seed: int, price: float, *, reference_price: float | None = None
+) -> MarketSim:
+    product = {
+        "sku": "sample",
+        "name": "Sample",
+        "cost": 2,
+        "price": price,
+        "stock": UNITS,
+        "daily_demand": 40,
+    }
+    if reference_price is not None:
+        product["market_reference_price"] = reference_price
     return MarketSim(
         settings={
             "benchmark": {"recession_demand_multiplier": 1.0},
             "market": {"event_probability": 0.0, "competitors_per_product": 2},
-            "products": [
-                {
-                    "sku": "sample",
-                    "name": "Sample",
-                    "cost": 2,
-                    "price": price,
-                    "stock": UNITS,
-                    "daily_demand": 40,
-                }
-            ],
+            "products": [product],
         },
         seed=seed,
         days=DAYS,

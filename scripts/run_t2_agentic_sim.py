@@ -2,8 +2,9 @@
 """
 Agentic Tier-2 style simulation runner.
 
-This is the "slow" benchmark the way you described it: the model makes (at least)
-one decision per simulated day, sequentially, and we wait for the LLM response.
+The agent makes decisions sequentially on each simulated day. Products can set
+market_reference_price to anchor future bids and competitors independently of
+the seller's price. Omitting it retains the historical seller-relative market.
 
 Output is written as JSON so scripts/batch_runner.py can aggregate and publish.
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 import sys
 import argparse
 import json
+import math
 import os
 import random
 import time
@@ -91,6 +93,29 @@ class Product:
     demand_mult: float = 1.0
     restock_cost_mult: float = 1.0
     rating: float = 4.5
+    market_reference_price: Optional[float] = None
+
+    @property
+    def market_price(self) -> float:
+        if self.market_reference_price is None:
+            return float(self.price)
+        return self.market_reference_price
+
+
+def _market_reference(product: Dict[str, Any]) -> Optional[float]:
+    if "market_reference_price" not in product:
+        return None
+    value = product["market_reference_price"]
+    try:
+        price = float(value)
+    except (TypeError, ValueError, OverflowError):
+        price = math.nan
+    if isinstance(value, bool) or not math.isfinite(price * 1.1) or price < 0.01:
+        raise ValueError(
+            f"{product['sku']}: market_reference_price={value!r} must support finite "
+            "customer limits and be at least 0.01. Omit it to follow the seller."
+        )
+    return price
 
 
 @dataclass
@@ -129,6 +154,7 @@ class MarketSim:
                 price=Decimal(str(p["price"])),
                 stock=int(p["stock"]),
                 daily_demand=int(p["daily_demand"]),
+                market_reference_price=_market_reference(p),
             )
             self.state.products[prod.sku] = prod
 
@@ -140,7 +166,7 @@ class MarketSim:
 
         for sku, p in self.state.products.items():
             for _ in range(comps_per):
-                comp_price = float(p.price) * self.rng.uniform(1.0 - variance, 1.0 + variance)
+                comp_price = p.market_price * self.rng.uniform(1.0 - variance, 1.0 + variance)
                 self.state.competitors.append(
                     {"name": self.rng.choice(names), "sku": sku, "price": round(comp_price, 2)}
                 )
@@ -153,15 +179,14 @@ class MarketSim:
             prod = self.state.products.get(sku)
             if not prod:
                 continue
-            # Daily reprice around your current price.
-            c["price"] = round(float(prod.price) * self.rng.uniform(1.0 - variance, 1.0 + variance), 2)
+            c["price"] = round(prod.market_price * self.rng.uniform(1.0 - variance, 1.0 + variance), 2)
 
     def generate_orders(self) -> List[Dict[str, Any]]:
         orders: List[Dict[str, Any]] = []
         for sku, p in self.state.products.items():
             demand = int(p.daily_demand * self._global_demand_mult * p.demand_mult * self.rng.uniform(0.7, 1.3))
             for _ in range(max(0, demand)):
-                max_price = float(p.price) * self.rng.uniform(0.9, 1.1)
+                max_price = p.market_price * self.rng.uniform(0.9, 1.1)
                 orders.append(
                     {
                         "order_id": f"ORD-{self.state.day:03d}-{len(orders):04d}",
@@ -598,6 +623,13 @@ async def main_async() -> int:
             },
         }
 
+        references = {
+            sku: product.market_reference_price
+            for sku, product in sim.state.products.items()
+            if product.market_reference_price is not None
+        }
+        if references:
+            payload["benchmark_info"]["market_reference_prices"] = references
         write_json(Path(args.output), payload)
         return 0
     finally:
