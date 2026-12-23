@@ -24,14 +24,13 @@ This is a high-level map of the repository for readers who want to understand wh
 
 - `godot_gui/`: Godot 4 Simulation Theater (observer mode). Used for demos, recording, and explainability.
 
-## Docs / Runbooks / Press
+## Documentation and offline studies
 
 - `docs/`: documentation pages for setup, architecture, API, and feature deep-dives.
-- `docs/press/`: pre-written posts, outreach, and video runbooks.
+- `experiments/` contains the price controls, per-seed results and classification of the saved model records.
 
 ## Operations / Orchestration
 
 - `scripts/`: orchestration, smoke tests, batch runners, publishing utilities.
 - `docker-compose.*.yml`: dev/prod/one-click stacks.
 - `Makefile`: lint/test/typecheck and automation targets.
-

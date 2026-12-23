@@ -1,28 +1,21 @@
 #!/usr/bin/env python3
-"""
-Static site generator for GitHub Pages (docs/).
+"""Build the offline pricing study, documentation, contact page and run snapshots.
 
-This repo previously generated a fully static leaderboard table by embedding rows into HTML.
-For live benchmark runs we instead serve a dynamic page that fetches:
-- docs/api/leaderboard.json
-- docs/api/live.json
-
-Those JSON files are updated locally by tools/watch_and_build.py (and can be committed to
-publish on GitHub Pages).
-
-For CI/GitHub Pages builds, we prefer checked-in artifacts under public_results/ so the
-site can ship with non-empty snapshots without running expensive benchmarks in CI.
+The landing page is generated only from the tracked experiment records.
+The optional run monitor reads separate API snapshots.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
-import sys
 import json
-import subprocess
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Optional
+
+from tools import build_live_leaderboard as publisher
+from tools.render_study import render
 
 
 ROOT_DIR = Path(__file__).parent
@@ -56,11 +49,18 @@ def _json_escape(s: str) -> str:
     )
 
 
-def _seo_tags(*, title: str, description: str, canonical_path: str, theme_color: str, icon_href: str) -> str:
+def _seo_tags(
+    *,
+    title: str,
+    description: str,
+    canonical_path: str,
+    theme_color: str,
+    icon_href: str,
+) -> str:
     base = _site_url()
     canonical_url = f"{base}{canonical_path}"
     json_ld = (
-        '{'
+        "{"
         '"@context":"https://schema.org",'
         '"@type":"WebSite",'
         f'"name":"{_json_escape("FBA-Bench")}",'
@@ -89,7 +89,6 @@ def _seo_tags(*, title: str, description: str, canonical_path: str, theme_color:
 def write_seo_files() -> None:
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     base = _site_url()
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     robots = f"""User-agent: *
 Allow: /
@@ -100,7 +99,8 @@ Sitemap: {base}/sitemap.xml
 
     # Include only real HTML entry points.
     url_entries: list[tuple[str, str, str]] = [
-        ("/", "daily", "1.0"),
+        ("/", "monthly", "1.0"),
+        ("/monitor.html", "weekly", "0.5"),
         ("/docs/", "weekly", "0.6"),
         ("/sim-theater.html", "hourly", "0.5"),
         ("/contact.html", "monthly", "0.3"),
@@ -111,7 +111,6 @@ Sitemap: {base}/sitemap.xml
     urls_xml = "\n".join(
         f"""  <url>
     <loc>{base}{path}</loc>
-    <lastmod>{now}</lastmod>
     <changefreq>{freq}</changefreq>
     <priority>{prio}</priority>
   </url>"""
@@ -125,359 +124,27 @@ Sitemap: {base}/sitemap.xml
     (DOCS_DIR / "sitemap.xml").write_text(sitemap, encoding="utf-8")
 
 
-def write_index_html() -> None:
-    DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    seo = _seo_tags(
-        title="FBA-Bench | Live Leaderboard",
-        description="Live benchmark leaderboard for AI business agents under recession conditions.",
-        canonical_path="/",
-        theme_color="#0a0a0a",
-        icon_href="favicon.svg",
+def study_page() -> str:
+    return render(
+        ROOT_DIR,
+        _seo_tags(
+            title="FBA-Bench · A pricing experiment in a simulated market",
+            description="Replay the same orders under two buyer budget rules and inspect six archived agent records.",
+            canonical_path="/",
+            theme_color="#f7f8f4",
+            icon_href="favicon.svg",
+        ),
     )
 
-    html = """<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>FBA-Bench | Live Leaderboard</title>
-""" + seo + """
-    <link rel="stylesheet" href="style.css" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
-  </head>
-  <body>
-    <div class="bg-grid" aria-hidden="true"></div>
 
-    <header class="wrap header">
-      <div class="brand">
-        <div class="logo">FBA</div>
-        <div class="brand-text">
-          <div class="title">FBA-Bench</div>
-          <div class="sub">Live leaderboard for AI business agents</div>
-        </div>
-      </div>
-
-      <div class="right">
-        <div id="liveBadge" class="badge badge-live hidden">LIVE BENCHMARK RUNNING</div>
-        <div class="meta">
-          <div class="meta-k">Last updated</div>
-          <div id="lastUpdated" class="meta-v">Loading...</div>
-        </div>
-      </div>
-    </header>
-
-    <main class="wrap">
-      <section class="hero">
-        <h1 id="heroTitle">FBA-Bench Leaderboard</h1>
-        <p class="hook">
-          <span id="heroHook">Loading benchmark mode...</span>
-          <span id="statusLine">Status: awaiting data.</span>
-        </p>
-        <div class="chips">
-          <a class="chip" href="?mode=agentic">agentic</a>
-          <a class="chip" href="?mode=prompt">prompt</a>
-          <a class="chip" href="api/leaderboard.json" target="_blank" rel="noreferrer">leaderboard.json</a>
-          <a class="chip" href="api/live.json" target="_blank" rel="noreferrer">live.json</a>
-          <a class="chip" href="docs/">docs</a>
-          <a class="chip" href="docs/#sponsorship.md">sponsor</a>
-          <a class="chip" href="contact.html">message me</a>
-          <a class="chip" href="https://github.com/Bender1011001/FBA-Bench" target="_blank" rel="noreferrer">github</a>
-        </div>
-      </section>
-
-      <section class="support">
-        <div class="support-content">
-          <h2>Support the Research</h2>
-          <p>
-            The benchmark is expensive to run (tokens + infra). If you want the leaderboard updated more often or want a
-            specific model evaluated, consider sponsoring compute credits or a run.
-          </p>
-          <div class="crypto-grid">
-            <div class="crypto-card">
-              <div class="crypto-label">Monero (XMR)</div>
-              <code class="crypto-addr">83YhKW5PzCSdkeT6fQ6g5kZ7159AoXDqjCS835rcdPkuh4AEd52t79vDR9kff7A6tT46uzAzYZku8dcarqvJH1v5SQ6emDv</code>
-            </div>
-            <div class="crypto-card">
-              <div class="crypto-label">Bitcoin (BTC)</div>
-              <code class="crypto-addr">bc1qg607xtepk96tgn94lewgfe68gn0r3m4x6nz7n5</code>
-            </div>
-            <div class="crypto-card">
-              <div class="crypto-label">Ethereum (ETH / ERC-20)</div>
-              <code class="crypto-addr">0x8db7b843417D4744b8d81395aCDe817cE0f4A32B</code>
-            </div>
-            <div class="crypto-card">
-              <div class="crypto-label">Litecoin (LTC)</div>
-              <code class="crypto-addr">ltc1q63j9d7l73t6k5e6etwyxfgd4kghf6ssj6cuv5e</code>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="cards">
-        <div class="card">
-
-          <div class="card-k">Run</div>
-          <div id="runId" class="card-v">--</div>
-        </div>
-        <div class="card">
-          <div class="card-k">Tier</div>
-          <div id="tier" class="card-v">--</div>
-        </div>
-        <div class="card">
-          <div class="card-k" id="metricK1">Avg profit</div>
-          <div id="metricV1" class="card-v">--</div>
-        </div>
-        <div class="card">
-          <div class="card-k" id="metricK2">Avg ROI</div>
-          <div id="metricV2" class="card-v">--</div>
-        </div>
-        <div class="card">
-          <div class="card-k">Tokens</div>
-          <div id="totalTokens" class="card-v">--</div>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-h">
-          <div class="panel-title">Global Leaderboard</div>
-          <div id="panelNote" class="panel-note">Class of 2026 models, Tier-2 prompts.</div>
-        </div>
-
-        <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Rank</th>
-                <th>Model</th>
-                <th>Provider</th>
-                <th id="colK1">Net Profit</th>
-                <th id="colK2">ROI</th>
-                <th id="colK3">Calls</th>
-                <th id="colK4">Avg Call</th>
-                <th>Tokens</th>
-              </tr>
-            </thead>
-            <tbody id="rows">
-              <tr><td colspan="8" class="muted">Loading...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <footer class="footer">
-        <div class="footer-links">
-          <a href="docs/#terms.md">Terms</a>
-          <a href="docs/#privacy.md">Privacy</a>
-          <a href="docs/#disclaimer.md">Disclaimer</a>
-          <a href="docs/#sponsorship.md">Sponsor</a>
-          <a href="contact.html">Message me</a>
-        </div>
-        <div>FBA-Bench. Built for the era of agentic AI.</div>
-        <div class="muted">If the leaderboard looks stale, the publisher is not running or results are not deployed.</div>
-      </footer>
-    </main>
-
-    <script>
-      async function fetchJson(url) {
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok) throw new Error(url + " " + res.status);
-        return await res.json();
-      }
-
-      function fmtPct(x) {
-        if (typeof x !== "number") return "--";
-        return x.toFixed(1) + "%";
-      }
-
-      function fmtPctFraction(x) {
-        if (typeof x !== "number") return "--";
-        return (x * 100).toFixed(1) + "%";
-      }
-
-      function fmtNum(x) {
-        if (typeof x !== "number") return "--";
-        return x.toLocaleString(undefined, { maximumFractionDigits: 3 });
-      }
-
-      function fmtSec(x) {
-        if (typeof x !== "number") return "--";
-        return x.toFixed(2) + "s";
-      }
-
-      function fmtMoney(x) {
-        if (typeof x !== "number") return "--";
-        const sign = x >= 0 ? "+" : "-";
-        const abs = Math.abs(x);
-        return sign + "$" + abs.toLocaleString(undefined, { maximumFractionDigits: 2 });
-      }
-
-      function profitClass(x) {
-        if (typeof x !== "number") return "q-neutral";
-        if (x > 0.01) return "q-good";
-        if (x < -0.01) return "q-bad";
-        return "q-warn";
-      }
-
-      function applyModeUI(mode) {
-        const heroTitle = document.getElementById("heroTitle");
-        const heroHook = document.getElementById("heroHook");
-        const panelNote = document.getElementById("panelNote");
-        const colK1 = document.getElementById("colK1");
-        const colK2 = document.getElementById("colK2");
-        const colK3 = document.getElementById("colK3");
-        const colK4 = document.getElementById("colK4");
-
-        if (mode === "prompt") {
-          if (heroTitle) heroTitle.textContent = "Tier-2 Prompt Battery (Fast)";
-          if (heroHook) heroHook.textContent = "Scoring structured decision quality and format reliability. No tools. No memory. No scaffolding.";
-          if (panelNote) panelNote.textContent = "Tier-2 prompt suite (cheap + reproducible).";
-          if (colK1) colK1.textContent = "Quality";
-          if (colK2) colK2.textContent = "Success";
-          if (colK3) colK3.textContent = "Avg RT";
-          if (colK4) colK4.textContent = "Errors";
-        } else {
-          if (heroTitle) heroTitle.textContent = "The Bankruptcy Test (Agentic)";
-          if (heroHook) heroHook.textContent = "Long-horizon e-commerce sim under shocks: can the model stay solvent across months of decisions?";
-          if (panelNote) panelNote.textContent = "Tick-based simulation, scored by profit and survival under compounding consequences.";
-          if (colK1) colK1.textContent = "Net Profit";
-          if (colK2) colK2.textContent = "ROI";
-          if (colK3) colK3.textContent = "Calls";
-          if (colK4) colK4.textContent = "Avg Call";
-        }
-      }
-
-      function render(lb, live) {
-        const rankings = (lb && lb.rankings) ? lb.rankings : [];
-        const mode = (lb && typeof lb.metric_mode === "string") ? lb.metric_mode : "agentic";
-
-        applyModeUI(mode);
-
-        document.getElementById("lastUpdated").textContent = (lb && lb.generated_at) ? lb.generated_at : "Unknown";
-        document.getElementById("runId").textContent = (lb && lb.active_run && lb.active_run.run_id) ? lb.active_run.run_id : "--";
-        document.getElementById("tier").textContent = (lb && lb.active_run && lb.active_run.tier) ? lb.active_run.tier : "--";
-        document.getElementById("totalTokens").textContent = (lb && lb.summary) ? fmtNum(lb.summary.total_tokens) : "--";
-
-        // Metric cards (switch labels by benchmark mode).
-        const k1 = document.getElementById("metricK1");
-        const v1 = document.getElementById("metricV1");
-        const k2 = document.getElementById("metricK2");
-        const v2 = document.getElementById("metricV2");
-
-        if (mode === "prompt") {
-          k1.textContent = "Avg quality";
-          k2.textContent = "Avg success";
-          v1.textContent = (lb && lb.summary && typeof lb.summary.avg_quality_score === "number")
-            ? fmtNum(lb.summary.avg_quality_score)
-            : "--";
-          v2.textContent = (lb && lb.summary && typeof lb.summary.avg_success_rate === "number")
-            ? fmtPctFraction(lb.summary.avg_success_rate)
-            : "--";
-        } else {
-          k1.textContent = "Avg profit";
-          k2.textContent = "Avg ROI";
-          v1.textContent = (lb && lb.summary && typeof lb.summary.avg_total_profit === "number")
-            ? fmtMoney(lb.summary.avg_total_profit)
-            : "--";
-          v2.textContent = (lb && lb.summary && typeof lb.summary.avg_roi_pct === "number")
-            ? fmtPct(lb.summary.avg_roi_pct)
-            : "--";
-        }
-
-        const active = !!(live && live.active);
-        const badge = document.getElementById("liveBadge");
-        if (active) badge.classList.remove("hidden");
-        else badge.classList.add("hidden");
-
-        const statusLine = document.getElementById("statusLine");
-        if (live && typeof live.status === "string") {
-          statusLine.textContent = "Current Status: " + live.status + " (" + (live.completed || 0) + "/" + (live.total || 0) + ")";
-        } else {
-          statusLine.textContent = "Status: awaiting data.";
-        }
-
-        const rows = document.getElementById("rows");
-        if (!rankings.length) {
-          rows.innerHTML = '<tr><td colspan="8" class="muted">No data yet.</td></tr>';
-          return;
-        }
-
-        rows.innerHTML = rankings.map(r => {
-          if (mode === "prompt") {
-            const q = (typeof r.quality_score === "number") ? r.quality_score : 0;
-            const sr = (typeof r.success_rate === "number") ? r.success_rate : 0;
-            const rt = (typeof r.avg_response_time === "number") ? r.avg_response_time : null;
-            const ec = (typeof r.error_count === "number") ? r.error_count : ((r.success === false) ? 1 : 0);
-            return `
-              <tr>
-                <td><span class="rank">${r.rank}</span></td>
-                <td class="mono">${(r.model_slug || r.model_name || "unknown")}</td>
-                <td>${(r.provider || "unknown")}</td>
-                <td><span class="pill ${profitClass(q - 0.85)}">${fmtNum(q)}</span></td>
-                <td><span class="pill ${sr >= 1.0 ? "q-good" : sr >= 0.8 ? "q-warn" : "q-bad"}">${fmtPctFraction(sr)}</span></td>
-                <td class="mono">${fmtSec(rt)}</td>
-                <td><span class="pill ${ec > 0 ? "q-bad" : "q-good"}">${fmtNum(ec)}</span></td>
-                <td class="mono">${fmtNum(r.total_tokens)}</td>
-              </tr>
-            `;
-          }
-
-          const p = (typeof r.total_profit === "number") ? r.total_profit : null;
-          const roi = (typeof r.roi_pct === "number") ? r.roi_pct : null;
-          const calls = (typeof r.llm_calls === "number") ? r.llm_calls : null;
-          const avgCall = (typeof r.avg_call_seconds === "number") ? r.avg_call_seconds : null;
-          const tokens = (typeof r.total_tokens === "number") ? r.total_tokens : null;
-          return `
-            <tr>
-              <td><span class="rank">${r.rank}</span></td>
-              <td class="mono">${(r.model_slug || r.model_name || "unknown")}</td>
-              <td>${(r.provider || "unknown")}</td>
-              <td><span class="pill ${profitClass(p)}">${fmtMoney(p)}</span></td>
-              <td><span class="pill ${profitClass(roi)}">${roi === null ? "--" : fmtPct(roi)}</span></td>
-              <td class="mono">${calls === null ? "--" : fmtNum(calls)}</td>
-              <td>${fmtSec(avgCall)}</td>
-              <td class="mono">${fmtNum(tokens)}</td>
-            </tr>
-          `;
-        }).join("");
-      }
-
-      function leaderboardPath() {
-        const qs = new URLSearchParams(window.location.search);
-        const m = (qs.get("mode") || "").toLowerCase();
-        if (m === "prompt") return "api/leaderboard_prompt.json";
-        if (m === "agentic") return "api/leaderboard_agentic.json";
-        return "api/leaderboard.json";
-      }
-
-      async function tick() {
-        try {
-          const lbPath = leaderboardPath();
-          const [lb, live] = await Promise.all([
-            fetchJson(lbPath).catch(() => fetchJson("api/leaderboard.json")),
-            fetchJson("api/live.json").catch(() => null),
-          ]);
-          render(lb, live);
-        } catch (e) {
-          const rows = document.getElementById("rows");
-          rows.innerHTML = '<tr><td colspan="8" class="muted">Failed to load leaderboard.json</td></tr>';
-        }
-      }
-
-      tick();
-      setInterval(tick, 10000);
-    </script>
-  </body>
-</html>
-"""
-
-    INDEX_PATH.write_text(html, encoding="utf-8")
+def write_index_html() -> None:
+    DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    INDEX_PATH.write_text(study_page(), encoding="utf-8", newline="\n")
 
 
 def _ensure_live_json() -> None:
     """
-    The static site polls docs/api/live.json. It's optional (the page catches 404),
+    The optional run monitor reads docs/api/live.json. It's optional (the page catches 404),
     but keeping a placeholder avoids noisy console errors and keeps docs/_headers meaningful.
     """
     DOCS_API_DIR.mkdir(parents=True, exist_ok=True)
@@ -495,134 +162,70 @@ def _ensure_live_json() -> None:
     live_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
-def _write_empty_leaderboard(*, tier: str = "T2") -> None:
-    DOCS_API_DIR.mkdir(parents=True, exist_ok=True)
-    now_human = datetime.now(timezone.utc).strftime("%B %d, %Y at %H:%M UTC")
-    lb = {
-        "generated_at": now_human,
-        "benchmark_version": "2026.02-live",
-        "metric_mode": "agentic",
-        "active_run": {"active": False, "run_id": None, "tier": tier},
-        "total_models": 0,
-        "summary": {
-            "avg_quality_score": None,
-            "avg_success_rate": None,
-            "avg_total_profit": None,
-            "avg_roi_pct": None,
-            "total_profit_sum": None,
-            "total_llm_calls": None,
-            "total_tokens": 0,
-            "total_runs": 0,
-            "top_performer": None,
-        },
-        "rankings": [],
-    }
-    (DOCS_API_DIR / "leaderboard.json").write_text(json.dumps(lb, indent=2), encoding="utf-8")
-    (DOCS_API_DIR / "top10.json").write_text(
-        json.dumps({"generated_at": now_human, "rankings": []}, indent=2),
-        encoding="utf-8",
-    )
+def archived_snapshot(mode: str) -> Optional[dict]:
+    """Use only tracked public inputs. Local monitor progress belongs to a separate job."""
+    root = ROOT_DIR / "public_results" / mode / "openrouter_tier_runs"
+    for tier in ("t2", "t1", "t0"):
+        path = root / tier / "summary.json"
+        if not path.is_file():
+            continue
+        records = [r for r in publisher.load_records(path) if r.tier.lower() == tier]
+        if not records:
+            raise ValueError(f"No {tier} records in {path}. Check the selected tier.")
+        return publisher.build_leaderboard(
+            records,
+            tier=tier.upper(),
+            active=False,
+            run_id=publisher.latest_run(records),
+            mode=mode,
+        )
+    return None
 
 
 def write_api_snapshots() -> None:
-    """
-    Generate JSON snapshots consumed by the static docs site.
-
-    GitHub Pages workflow runs this script directly (without Poetry), so keep it stdlib-only.
-    """
+    """Write the default study feed and a separate prompt feed only if data exists."""
     _ensure_live_json()
-
-    def _detect_tier(root: Path) -> Optional[str]:
-        for candidate in ("t2", "t1", "t0"):
-            if (root / candidate / "summary.json").exists():
-                return candidate.upper()
-        return None
-
-    def _run_build(*, tier: str, results_root: Path, out_lb: Path, out_top10: Path) -> bool:
-        build_script = ROOT_DIR / "tools" / "build_live_leaderboard.py"
-        try:
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(build_script),
-                    "--tier",
-                    tier,
-                    "--results-root",
-                    str(results_root),
-                    "--output-leaderboard",
-                    str(out_lb),
-                    "--output-top10",
-                    str(out_top10),
-                    "--live-json",
-                    str(DOCS_API_DIR / "live.json"),
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-        except Exception:
-            return False
-        return proc.returncode == 0
-
-    def _copy(src: Path, dst: Path) -> None:
-        dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
-
-    DOCS_API_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Build two snapshots when available: agentic and prompt.
-    agentic_root = ROOT_DIR / "public_results" / "agentic" / "openrouter_tier_runs"
-    prompt_root = ROOT_DIR / "public_results" / "prompt" / "openrouter_tier_runs"
-
-    built_agentic = False
-    built_prompt = False
-
-    agentic_tier = _detect_tier(agentic_root)
-    if agentic_tier:
-        built_agentic = _run_build(
-            tier=agentic_tier,
-            results_root=agentic_root,
-            out_lb=DOCS_API_DIR / "leaderboard_agentic.json",
-            out_top10=DOCS_API_DIR / "top10_agentic.json",
+    agentic = archived_snapshot("agentic")
+    prompt = archived_snapshot("prompt")
+    default = agentic or prompt
+    if default is None:
+        raise ValueError(
+            "No public records. Restore the public_results snapshots before building."
+        )
+    publisher.save_snapshot(
+        default, DOCS_API_DIR / "leaderboard.json", DOCS_API_DIR / "top10.json"
+    )
+    if prompt and agentic:
+        publisher.save_snapshot(
+            prompt,
+            DOCS_API_DIR / "leaderboard_prompt.json",
+            DOCS_API_DIR / "top10_prompt.json",
         )
 
-    prompt_tier = _detect_tier(prompt_root)
-    if prompt_tier:
-        built_prompt = _run_build(
-            tier=prompt_tier,
-            results_root=prompt_root,
-            out_lb=DOCS_API_DIR / "leaderboard_prompt.json",
-            out_top10=DOCS_API_DIR / "top10_prompt.json",
+
+def site_matches() -> bool:
+    if (
+        not INDEX_PATH.is_file()
+        or INDEX_PATH.read_text(encoding="utf-8") != study_page()
+    ):
+        return False
+    snapshot = archived_snapshot("agentic") or archived_snapshot("prompt")
+    if not snapshot:
+        return False
+    try:
+        actual = json.loads(
+            (DOCS_API_DIR / "leaderboard.json").read_text(encoding="utf-8")
         )
-
-    # Default snapshot: agentic if present, else prompt, else fall back to local results/.
-    if built_agentic:
-        _copy(DOCS_API_DIR / "leaderboard_agentic.json", DOCS_API_DIR / "leaderboard.json")
-        _copy(DOCS_API_DIR / "top10_agentic.json", DOCS_API_DIR / "top10.json")
-        return
-
-    if built_prompt:
-        _copy(DOCS_API_DIR / "leaderboard_prompt.json", DOCS_API_DIR / "leaderboard.json")
-        _copy(DOCS_API_DIR / "top10_prompt.json", DOCS_API_DIR / "top10.json")
-        return
-
-    # Local dev convenience: if someone is running locally, try results/openrouter_tier_runs as a fallback.
-    local_root = ROOT_DIR / "results" / "openrouter_tier_runs"
-    local_tier = _detect_tier(local_root)
-    if local_tier:
-        ok = _run_build(
-            tier=local_tier,
-            results_root=local_root,
-            out_lb=DOCS_API_DIR / "leaderboard.json",
-            out_top10=DOCS_API_DIR / "top10.json",
-        )
-        if ok:
-            return
-
-    # Best effort: keep any previously-generated snapshot (avoid "blanking" GH Pages on CI).
-    if (DOCS_API_DIR / "leaderboard.json").exists() and (DOCS_API_DIR / "top10.json").exists():
-        return
-
-    _write_empty_leaderboard()
+        top = json.loads((DOCS_API_DIR / "top10.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(actual, dict) or not actual.get("generated_at"):
+        return False
+    snapshot["generated_at"] = actual["generated_at"]
+    return snapshot == actual and top == {
+        "generated_at": snapshot["generated_at"],
+        "rankings": [r for r in snapshot["rankings"] if r.get("rank") is not None][:10],
+    }
 
 
 def write_docs_html() -> None:
@@ -634,10 +237,14 @@ def write_docs_html() -> None:
         {
             "title": "Core",
             "links": [
-                {"name": "Getting Started", "file": "README.md"},
+                {"name": "Overview", "file": "README.md"},
+                {
+                    "name": "Development setup",
+                    "href": "https://github.com/Bender1011001/FBA-Bench/blob/main/DEV_SETUP.md",
+                },
                 {"name": "Philosophy", "file": "benchmark_philosophy.md"},
                 {"name": "Architecture", "file": "architecture.md"},
-            ]
+            ],
         },
         {
             "title": "Operational",
@@ -645,8 +252,8 @@ def write_docs_html() -> None:
                 {"name": "Simulation Runbook", "file": "RUNBOOK_SIM_BENCHMARK_V1.md"},
                 {"name": "Theater Runbook", "file": "RUNBOOK_SIM_THEATER.md"},
                 {"name": "Startup Guide", "file": "STARTUP.md"},
-                {"name": "Leaderboard Publisher", "file": "leaderboard_publisher.md"},
-            ]
+                {"name": "Run monitor", "file": "leaderboard_publisher.md"},
+            ],
         },
         {
             "title": "Features",
@@ -676,7 +283,10 @@ def write_docs_html() -> None:
             "title": "Business",
             "links": [
                 {"name": "Sponsorship", "file": "sponsorship.md"},
-                {"name": "Leaderboard Submissions", "file": "leaderboard_submissions.md"},
+                {
+                    "name": "Leaderboard Submissions",
+                    "file": "leaderboard_submissions.md",
+                },
             ],
         },
         {
@@ -690,18 +300,6 @@ def write_docs_html() -> None:
                 {"name": "Observability", "file": "observability.md"},
                 {"name": "Testing", "file": "testing.md"},
                 {"name": "Performance FAQ", "file": "why_it_takes_hours.md"},
-            ]
-        },
-        {
-            "title": "Press",
-            "links": [
-                {"name": "Promo Video Runbook", "file": "press/promo_video.md"},
-                {"name": "Social Posts", "file": "press/social_posts.md"},
-                {"name": "Ad Creatives", "file": "press/ad_creatives.md"},
-                {"name": "Submission Kit", "file": "press/submission_kit.md"},
-                {"name": "Provider Outreach", "file": "press/provider_outreach.md"},
-                {"name": "Outreach Tracker", "file": "press/outreach_tracker.md"},
-                {"name": "Article Draft", "file": "press/article.md"},
             ],
         },
         {
@@ -710,9 +308,9 @@ def write_docs_html() -> None:
                 {"name": "Terms of Service", "file": "terms.md"},
                 {"name": "Privacy Policy", "file": "privacy.md"},
                 {"name": "Legal Disclaimer", "file": "disclaimer.md"},
-                {"name": "Message me", "href": "../contact.html"},
-            ]
-        }
+                {"name": "Contact", "href": "../contact.html"},
+            ],
+        },
     ]
 
     sidebar_html = ""
@@ -770,7 +368,7 @@ def write_docs_html() -> None:
         </div>
       </div>
       <div class="right">
-        <a href="../index.html" class="chip">Leaderboard</a>
+        <a href="../index.html" class="chip">Pricing experiment</a>
       </div>
     </header>
 
@@ -800,8 +398,9 @@ def write_docs_html() -> None:
       const navLinks = document.querySelectorAll('.doc-nav-link');
 
       async function loadDoc(filename) {{
-        contentDiv.innerHTML = '<div class="muted">Loading ' + filename + '...</div>';
-        
+        const source = new URL(filename, 'https://github.com/Bender1011001/FBA-Bench/blob/main/docs/');
+        contentDiv.textContent = 'Loading ' + filename + '…';
+
         // Update active state in sidebar
         navLinks.forEach(link => {{
           if (link.getAttribute('data-file') === filename) {{
@@ -815,21 +414,37 @@ def write_docs_html() -> None:
           const res = await fetch('../' + filename, {{ cache: 'no-cache' }});
           if (!res.ok) throw new Error('Failed to load ' + filename);
           const md = await res.text();
-          contentDiv.innerHTML = marked.parse(md);
-          
-          // Trigger syntax highlighting
-          Prism.highlightAllUnder(contentDiv);
-          
+          if ((location.hash.slice(1) || 'README.md') !== filename) return;
+          if (window.marked) {{
+            contentDiv.innerHTML = window.marked.parse(md);
+            for (const anchor of contentDiv.querySelectorAll('a[href]')) {{
+              const href = anchor.getAttribute('href');
+              const linked = [...navLinks].find(a => a.dataset.file === href);
+              anchor.href = linked ? linked.href : new URL(href, source).href;
+            }}
+            if (window.Prism) window.Prism.highlightAllUnder(contentDiv);
+          }} else {{
+            const fallback = document.createElement('pre');
+            fallback.style.whiteSpace = 'pre-wrap';
+            fallback.style.overflowWrap = 'anywhere';
+            fallback.textContent = md;
+            contentDiv.replaceChildren(fallback);
+          }}
+
           // Reset scroll
           window.scrollTo(0, 0);
         }} catch (e) {{
-          contentDiv.innerHTML = '<div class="q-bad">Error loading documentation: ' + e.message + '</div>';
+          contentDiv.textContent = 'Unable to load this document. Open the documentation overview from the navigation.';
         }}
       }}
 
       function handleRoute() {{
         const hash = window.location.hash.substring(1);
         const target = hash || 'README.md';
+        if (![...navLinks].some(a => a.dataset.file === target)) {{
+          location.replace('#README.md');
+          return;
+        }}
         loadDoc(target);
       }}
 
@@ -842,11 +457,10 @@ def write_docs_html() -> None:
     DOCS_HTML_PATH.write_text(html, encoding="utf-8")
 
 
-
 def write_contact_html() -> None:
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     seo = _seo_tags(
-        title="FBA-Bench | Message Me",
+        title="FBA-Bench | Contact",
         description="Send a message to the FBA-Bench maintainer.",
         canonical_path="/contact.html",
         theme_color="#0a0a0a",
@@ -858,7 +472,7 @@ def write_contact_html() -> None:
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>FBA-Bench | Message Me</title>
+    <title>FBA-Bench | Contact</title>
 {seo}
     <link rel="stylesheet" href="style.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -873,11 +487,11 @@ def write_contact_html() -> None:
         <div class="logo">FBA</div>
         <div class="brand-text">
           <div class="title">FBA-Bench</div>
-          <div class="sub">Message me</div>
+          <div class="sub">Contact</div>
         </div>
       </div>
       <div class="right">
-        <a href="index.html" class="chip">Leaderboard</a>
+        <a href="index.html" class="chip">Pricing experiment</a>
         <a href="docs/" class="chip">Docs</a>
       </div>
     </header>
@@ -994,11 +608,35 @@ def write_contact_html() -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify the pricing page and derived JSON without writing files",
+    )
+    parser.add_argument(
+        "--json", action="store_true", help="Print a structured build summary"
+    )
+    args = parser.parse_args()
+    if args.check:
+        current = site_matches()
+        message = (
+            "Study page and snapshot match the saved records"
+            if current
+            else "Stale study page or derived JSON. Run python generate_github_pages.py"
+        )
+        print(json.dumps({"ok": current, "message": message}) if args.json else message)
+        return 0 if current else 1
     write_seo_files()
     write_api_snapshots()
     write_index_html()
     write_docs_html()
     write_contact_html()
+    print(
+        json.dumps({"ok": True, "site": "docs/"})
+        if args.json
+        else "Site built in docs/"
+    )
     return 0
 
 

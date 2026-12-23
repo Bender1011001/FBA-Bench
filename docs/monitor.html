@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Inspect the latest available FBA-Bench run snapshot, including incomplete records and errors.">
+  <title>Run monitor · FBA-Bench</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="study.css">
+  <script src="monitor.js" defer></script>
+</head>
+<body>
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>FBA-Bench</a>
+      <div class="navlinks"><a href="./#records">Run archive</a><a href="docs/">Docs</a><a class="source" href="https://github.com/Bender1011001/FBA-Bench">GitHub ↗</a></div>
+    </nav>
+  </header>
+  <main class="wrap monitor">
+    <p class="eyebrow">Simulation records</p>
+    <h1>Run monitor</h1>
+    <p>The table shows published observations in model order. An incomplete record has no usable score. A reported success can still include errors. See the <a href="./#records">February archive</a> for the comparison of run IDs.</p>
+    <p class="mode-select"><a href="monitor.html">Default snapshot</a><a href="?mode=agentic">Agent runs</a><a href="?mode=prompt">Prompt runs</a></p>
+    <p id="snapshot" role="status">Checking published records…</p>
+    <p id="progress" class="mono"></p>
+    <noscript><p>Open the <a href="api/leaderboard.json">snapshot JSON</a> or the <a href="./#records">six saved agent records</a>.</p></noscript>
+    <div class="run-table" role="region" aria-label="Snapshot records" tabindex="0" hidden>
+      <table>
+        <thead><tr><th scope="col">Model</th><th scope="col">Run date</th><th scope="col">Result</th><th scope="col" id="metric">Profit</th><th scope="col">Errors</th><th scope="col">Tokens</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="links">
+      <a id="raw" hidden>Snapshot JSON</a><a id="feed" hidden>Progress JSON</a>
+      <a href="docs/#leaderboard_publisher.md">Publisher guide</a>
+      <a href="./">Pricing experiment</a>
+    </p>
+  </main>
+</body>
+</html>

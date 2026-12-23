@@ -58,5 +58,4 @@ See: `docs/benchmark_philosophy.md`
 
 - Godot Simulation Theater (observer-friendly GUI) and recording workflows:
   - `docs/RUNBOOK_SIM_THEATER.md`
-  - `docs/press/promo_video.md`
   - `scripts/record_godot_demo.ps1`

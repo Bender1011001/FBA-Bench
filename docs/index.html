@@ -1,349 +1,194 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>FBA-Bench | Live Leaderboard</title>
-
-    <meta name="description" content="Live benchmark leaderboard for AI business agents under recession conditions." />
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FBA-Bench · A pricing experiment in a simulated market</title>
+  <meta name="description" content="Replay the same orders under two buyer budget rules and inspect six archived agent records." />
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
-    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="theme-color" content="#f7f8f4" />
     <link rel="canonical" href="https://fbabench.com/" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <meta property="og:site_name" content="FBA-Bench" />
-    <meta property="og:title" content="FBA-Bench | Live Leaderboard" />
-    <meta property="og:description" content="Live benchmark leaderboard for AI business agents under recession conditions." />
+    <meta property="og:title" content="FBA-Bench · A pricing experiment in a simulated market" />
+    <meta property="og:description" content="Replay the same orders under two buyer budget rules and inspect six archived agent records." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://fbabench.com/" />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="FBA-Bench | Live Leaderboard" />
-    <meta name="twitter:description" content="Live benchmark leaderboard for AI business agents under recession conditions." />
+    <meta name="twitter:title" content="FBA-Bench · A pricing experiment in a simulated market" />
+    <meta name="twitter:description" content="Replay the same orders under two buyer budget rules and inspect six archived agent records." />
     <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"FBA-Bench","url":"https://fbabench.com/"}</script>
-    <link rel="stylesheet" href="style.css" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
-  </head>
-  <body>
-    <div class="bg-grid" aria-hidden="true"></div>
-
-    <header class="wrap header">
-      <div class="brand">
-        <div class="logo">FBA</div>
-        <div class="brand-text">
-          <div class="title">FBA-Bench</div>
-          <div class="sub">Live leaderboard for AI business agents</div>
+  <link rel="stylesheet" href="study.css">
+  <script src="study.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#experiment">Skip to the experiment</a>
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>FBA-Bench</a>
+      <div class="navlinks">
+        <a href="#records">Run archive</a>
+        <a href="docs/">Docs</a>
+        <a class="source" href="https://github.com/Bender1011001/FBA-Bench">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section id="experiment" aria-labelledby="question" class="experiment">
+      <div class="intro">
+        <p class="eyebrow"><span class="index">01</span> Market simulation</p>
+        <h1 id="question">What happens when a seller raises the price?</h1>
+        <p class="lead">In the original simulator, almost nothing. A higher asking price also raised buyers’ budgets.</p>
+        <p>We replayed the same orders with buyer budgets fixed around <strong>$10</strong>. Raising the price from $9 to $11 cut the share of orders filled from <strong>100%</strong> to <strong>0.26%</strong>.</p>
+        <div class="actions">
+          <a class="button" href="#reproduce">Reproduce the result <span aria-hidden="true">↓</span></a>
+          <a class="textlink" href="https://github.com/Bender1011001/FBA-Bench/blob/main/analysis_example.ipynb">Notebook <span aria-hidden="true">↗</span></a>
         </div>
       </div>
-
-      <div class="right">
-        <div id="liveBadge" class="badge badge-live hidden">LIVE BENCHMARK RUNNING</div>
-        <div class="meta">
-          <div class="meta-k">Last updated</div>
-          <div id="lastUpdated" class="meta-v">Loading...</div>
+      <figure class="plot" aria-labelledby="plot-title">
+        <div class="plot-head">
+          <h2 id="plot-title">Orders filled</h2>
+          <span class="mono">T2 &nbsp;/&nbsp; 37,959 offers</span>
         </div>
+        <div class="legend" id="readout" aria-live="polite" aria-atomic="true">
+          <div><span><i class="series original"></i>Original rule</span><strong id="relative">50.13%</strong><small id="relative-n">19,030 orders</small></div>
+          <div><span><i class="series fixed"></i>Fixed market</span><strong id="fixed">25.54%</strong><small id="fixed-n">9,694 orders</small></div>
+        </div>
+        <div class="chart">
+          <svg viewBox="0 0 552 282" role="img" aria-labelledby="chart-name chart-note">
+          <title id="chart-name">Share of orders filled from $9 to $11</title>
+          <desc id="chart-note">The original rule stays near half. The fixed market drops from all orders filled to near zero. All counts are in the table below.</desc>
+          <path class="grid" d="M64 20H524"/>
+          <text x="51" y="25" text-anchor="end">100%</text>
+          <path class="grid" d="M64 75H524"/>
+          <text x="51" y="80" text-anchor="end">75%</text>
+          <path class="grid" d="M64 130H524"/>
+          <text x="51" y="135" text-anchor="end">50%</text>
+          <path class="grid" d="M64 185H524"/>
+          <text x="51" y="190" text-anchor="end">25%</text>
+          <path class="grid" d="M64 240H524"/>
+          <text x="51" y="245" text-anchor="end">0%</text>
+          <text x="64" y="270" text-anchor="middle">$9</text>
+          <text x="179" y="270" text-anchor="middle">$9.5</text>
+          <text x="294" y="270" text-anchor="middle">$10</text>
+          <text x="409" y="270" text-anchor="middle">$10.5</text>
+          <text x="524" y="270" text-anchor="middle">$11</text>
+          <path class="guide" id="guide" d="M0 15V248" transform="translate(409 0)"/>
+          <polyline class="line relative" points="64,129.620 121.5,129.632 179,129.644 236.5,129.667 294,129.678 351.5,129.684 409,129.707 466.5,129.725 524,129.748"/>
+          <g data-point="0" data-x="64" data-y="129.620" transform="translate(64 129.620) scale(1)"><circle class="dot" r="5"/></g>
+          <g data-point="1" data-x="121.5" data-y="129.632" transform="translate(121.5 129.632) scale(1)"><circle class="dot" r="5"/></g>
+          <g data-point="2" data-x="179" data-y="129.644" transform="translate(179 129.644) scale(1)"><circle class="dot" r="5"/></g>
+          <g data-point="3" data-x="236.5" data-y="129.667" transform="translate(236.5 129.667) scale(1)"><circle class="dot" r="5"/></g>
+          <g data-point="4" data-x="294" data-y="129.678" transform="translate(294 129.678) scale(1)"><circle class="dot" r="5"/></g>
+          <g data-point="5" data-x="351.5" data-y="129.684" transform="translate(351.5 129.684) scale(1)"><circle class="dot" r="5"/></g>
+          <g data-point="6" data-x="409" data-y="129.707" transform="translate(409 129.707) scale(1.65)"><circle class="dot" r="5"/></g>
+          <g data-point="7" data-x="466.5" data-y="129.725" transform="translate(466.5 129.725) scale(1)"><circle class="dot" r="5"/></g>
+          <g data-point="8" data-x="524" data-y="129.748" transform="translate(524 129.748) scale(1)"><circle class="dot" r="5"/></g>
+          <polyline class="line fixed-line" points="64,20.000 121.5,47.182 179,74.457 236.5,102.670 294,129.678 351.5,157.156 409,183.816 466.5,211.688 524,239.420"/>
+          <g data-point="0" data-x="64" data-y="20.000" transform="translate(64 20.000) scale(1)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          <g data-point="1" data-x="121.5" data-y="47.182" transform="translate(121.5 47.182) scale(1)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          <g data-point="2" data-x="179" data-y="74.457" transform="translate(179 74.457) scale(1)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          <g data-point="3" data-x="236.5" data-y="102.670" transform="translate(236.5 102.670) scale(1)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          <g data-point="4" data-x="294" data-y="129.678" transform="translate(294 129.678) scale(1)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          <g data-point="5" data-x="351.5" data-y="157.156" transform="translate(351.5 157.156) scale(1)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          <g data-point="6" data-x="409" data-y="183.816" transform="translate(409 183.816) scale(1.65)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          <g data-point="7" data-x="466.5" data-y="211.688" transform="translate(466.5 211.688) scale(1)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          <g data-point="8" data-x="524" data-y="239.420" transform="translate(524 239.420) scale(1)"><path class="diamond" d="M0 -6.5L6.5 0L0 6.5L-6.5 0Z"/></g>
+          </svg>
+        </div>
+        <div class="control" hidden>
+          <label for="price">Seller price</label>
+          <input id="price" type="range" value="6" min="0" max="8" step="1" aria-describedby="hint">
+          <output for="price" id="price-label">$10.50</output>
+        </div>
+        <figcaption id="hint">Each point shows the share of offered orders filled in full.</figcaption>
+      </figure>
+    </section>
+    <section class="methods" aria-labelledby="method-title">
+      <div>
+        <p class="eyebrow"><span class="index">02</span> Study design</p>
+        <h2 id="method-title">One set of orders. <br>Two budget rules.</h2>
+        <p>FBA-Bench is an experimental e-commerce simulator for AI agents. This experiment isolates a market rule before introducing any agents. The results apply to this simulator alone.</p>
       </div>
-    </header>
-
-    <main class="wrap">
-      <section class="hero">
-        <h1 id="heroTitle">FBA-Bench Leaderboard</h1>
-        <p class="hook">
-          <span id="heroHook">Loading benchmark mode...</span>
-          <span id="statusLine">Status: awaiting data.</span>
-        </p>
-        <div class="chips">
-          <a class="chip" href="?mode=agentic">agentic</a>
-          <a class="chip" href="?mode=prompt">prompt</a>
-          <a class="chip" href="api/leaderboard.json" target="_blank" rel="noreferrer">leaderboard.json</a>
-          <a class="chip" href="api/live.json" target="_blank" rel="noreferrer">live.json</a>
-          <a class="chip" href="docs/">docs</a>
-          <a class="chip" href="docs/#sponsorship.md">sponsor</a>
-          <a class="chip" href="contact.html">message me</a>
-          <a class="chip" href="https://github.com/Bender1011001/FBA-Bench" target="_blank" rel="noreferrer">github</a>
-        </div>
-      </section>
-
-      <section class="support">
-        <div class="support-content">
-          <h2>Support the Research</h2>
-          <p>
-            The benchmark is expensive to run (tokens + infra). If you want the leaderboard updated more often or want a
-            specific model evaluated, consider sponsoring compute credits or a run.
-          </p>
-          <div class="crypto-grid">
-            <div class="crypto-card">
-              <div class="crypto-label">Monero (XMR)</div>
-              <code class="crypto-addr">83YhKW5PzCSdkeT6fQ6g5kZ7159AoXDqjCS835rcdPkuh4AEd52t79vDR9kff7A6tT46uzAzYZku8dcarqvJH1v5SQ6emDv</code>
-            </div>
-            <div class="crypto-card">
-              <div class="crypto-label">Bitcoin (BTC)</div>
-              <code class="crypto-addr">bc1qg607xtepk96tgn94lewgfe68gn0r3m4x6nz7n5</code>
-            </div>
-            <div class="crypto-card">
-              <div class="crypto-label">Ethereum (ETH / ERC-20)</div>
-              <code class="crypto-addr">0x8db7b843417D4744b8d81395aCDe817cE0f4A32B</code>
-            </div>
-            <div class="crypto-card">
-              <div class="crypto-label">Litecoin (LTC)</div>
-              <code class="crypto-addr">ltc1q63j9d7l73t6k5e6etwyxfgd4kghf6ssj6cuv5e</code>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="cards">
-        <div class="card">
-
-          <div class="card-k">Run</div>
-          <div id="runId" class="card-v">--</div>
-        </div>
-        <div class="card">
-          <div class="card-k">Tier</div>
-          <div id="tier" class="card-v">--</div>
-        </div>
-        <div class="card">
-          <div class="card-k" id="metricK1">Avg profit</div>
-          <div id="metricV1" class="card-v">--</div>
-        </div>
-        <div class="card">
-          <div class="card-k" id="metricK2">Avg ROI</div>
-          <div id="metricV2" class="card-v">--</div>
-        </div>
-        <div class="card">
-          <div class="card-k">Tokens</div>
-          <div id="totalTokens" class="card-v">--</div>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-h">
-          <div class="panel-title">Global Leaderboard</div>
-          <div id="panelNote" class="panel-note">Class of 2026 models, Tier-2 prompts.</div>
-        </div>
-
-        <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Rank</th>
-                <th>Model</th>
-                <th>Provider</th>
-                <th id="colK1">Net Profit</th>
-                <th id="colK2">ROI</th>
-                <th id="colK3">Calls</th>
-                <th id="colK4">Avg Call</th>
-                <th>Tokens</th>
-              </tr>
-            </thead>
-            <tbody id="rows">
-              <tr><td colspan="8" class="muted">Loading...</td></tr>
+      <div>
+        <dl class="spec">
+          <div><dt>Random seeds</dt><dd>32</dd></div>
+          <div><dt>Days per seed</dt><dd>30</dd></div>
+          <div><dt>Prices tested</dt><dd>10</dd></div>
+        </dl>
+        <p>Inventory stayed high, random shocks were off and the requested quantities matched across runs. The original rule centers each budget on the asking price. The fixed rule draws budgets from $9 to $11 regardless of the seller’s price.</p>
+        <p>Both rules filled 19,035 orders at $10. At the separate $20 stress test, the original rule filled 18,981 orders and the fixed market filled 0.</p>
+        <details id="results">
+          <summary>All 10 prices and order counts</summary>
+          <table class="results" data-offers="37959">
+            <caption>37,959 offered orders per price and rule</caption>
+            <thead><tr><th scope="col">Price</th><th scope="col">Original</th><th scope="col">Fixed</th></tr></thead>
+            <tbody>
+              <tr data-price="9.00" data-relative="19045" data-fixed="37959"><th scope="row">$9.00</th><td>19,045</td><td>37,959</td></tr>
+              <tr data-price="9.25" data-relative="19043" data-fixed="33269"><th scope="row">$9.25</th><td>19,043</td><td>33,269</td></tr>
+              <tr data-price="9.50" data-relative="19041" data-fixed="28563"><th scope="row">$9.50</th><td>19,041</td><td>28,563</td></tr>
+              <tr data-price="9.75" data-relative="19037" data-fixed="23695"><th scope="row">$9.75</th><td>19,037</td><td>23,695</td></tr>
+              <tr data-price="10.00" data-relative="19035" data-fixed="19035"><th scope="row">$10.00</th><td>19,035</td><td>19,035</td></tr>
+              <tr data-price="10.25" data-relative="19034" data-fixed="14294"><th scope="row">$10.25</th><td>19,034</td><td>14,294</td></tr>
+              <tr data-price="10.50" data-relative="19030" data-fixed="9694" data-selected><th scope="row">$10.50</th><td>19,030</td><td>9,694</td></tr>
+              <tr data-price="10.75" data-relative="19027" data-fixed="4885"><th scope="row">$10.75</th><td>19,027</td><td>4,885</td></tr>
+              <tr data-price="11.00" data-relative="19023" data-fixed="100"><th scope="row">$11.00</th><td>19,023</td><td>100</td></tr>
+              <tr data-price="20.00" data-relative="18981" data-fixed="0"><th scope="row">$20.00</th><td>18,981</td><td>0</td></tr>
             </tbody>
           </table>
+        </details>
+      </div>
+    </section>
+    <section class="replicate" id="reproduce" aria-labelledby="run-title">
+      <div>
+        <p class="eyebrow"><span class="index">03</span> Reproduction</p>
+        <h2 id="run-title">Run the experiment offline</h2>
+        <p>From the <a href="https://github.com/Bender1011001/FBA-Bench">repository root</a>, use Python 3.10 or newer. The check uses the standard library and needs no model key.</p>
+      </div>
+      <div>
+        <div class="codebox">
+          <code id="command">python scripts/price_response.py --check</code>
+          <button type="button" id="copy" hidden>Copy</button>
         </div>
-      </section>
-
-      <footer class="footer">
-        <div class="footer-links">
-          <a href="docs/#terms.md">Terms</a>
-          <a href="docs/#privacy.md">Privacy</a>
-          <a href="docs/#disclaimer.md">Disclaimer</a>
-          <a href="docs/#sponsorship.md">Sponsor</a>
-          <a href="contact.html">Message me</a>
-        </div>
-        <div>FBA-Bench. Built for the era of agentic AI.</div>
-        <div class="muted">If the leaderboard looks stale, the publisher is not running or results are not deployed.</div>
-      </footer>
-    </main>
-
-    <script>
-      async function fetchJson(url) {
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok) throw new Error(url + " " + res.status);
-        return await res.json();
-      }
-
-      function fmtPct(x) {
-        if (typeof x !== "number") return "--";
-        return x.toFixed(1) + "%";
-      }
-
-      function fmtPctFraction(x) {
-        if (typeof x !== "number") return "--";
-        return (x * 100).toFixed(1) + "%";
-      }
-
-      function fmtNum(x) {
-        if (typeof x !== "number") return "--";
-        return x.toLocaleString(undefined, { maximumFractionDigits: 3 });
-      }
-
-      function fmtSec(x) {
-        if (typeof x !== "number") return "--";
-        return x.toFixed(2) + "s";
-      }
-
-      function fmtMoney(x) {
-        if (typeof x !== "number") return "--";
-        const sign = x >= 0 ? "+" : "-";
-        const abs = Math.abs(x);
-        return sign + "$" + abs.toLocaleString(undefined, { maximumFractionDigits: 2 });
-      }
-
-      function profitClass(x) {
-        if (typeof x !== "number") return "q-neutral";
-        if (x > 0.01) return "q-good";
-        if (x < -0.01) return "q-bad";
-        return "q-warn";
-      }
-
-      function applyModeUI(mode) {
-        const heroTitle = document.getElementById("heroTitle");
-        const heroHook = document.getElementById("heroHook");
-        const panelNote = document.getElementById("panelNote");
-        const colK1 = document.getElementById("colK1");
-        const colK2 = document.getElementById("colK2");
-        const colK3 = document.getElementById("colK3");
-        const colK4 = document.getElementById("colK4");
-
-        if (mode === "prompt") {
-          if (heroTitle) heroTitle.textContent = "Tier-2 Prompt Battery (Fast)";
-          if (heroHook) heroHook.textContent = "Scoring structured decision quality and format reliability. No tools. No memory. No scaffolding.";
-          if (panelNote) panelNote.textContent = "Tier-2 prompt suite (cheap + reproducible).";
-          if (colK1) colK1.textContent = "Quality";
-          if (colK2) colK2.textContent = "Success";
-          if (colK3) colK3.textContent = "Avg RT";
-          if (colK4) colK4.textContent = "Errors";
-        } else {
-          if (heroTitle) heroTitle.textContent = "The Bankruptcy Test (Agentic)";
-          if (heroHook) heroHook.textContent = "Long-horizon e-commerce sim under shocks: can the model stay solvent across months of decisions?";
-          if (panelNote) panelNote.textContent = "Tick-based simulation, scored by profit and survival under compounding consequences.";
-          if (colK1) colK1.textContent = "Net Profit";
-          if (colK2) colK2.textContent = "ROI";
-          if (colK3) colK3.textContent = "Calls";
-          if (colK4) colK4.textContent = "Avg Call";
-        }
-      }
-
-      function render(lb, live) {
-        const rankings = (lb && lb.rankings) ? lb.rankings : [];
-        const mode = (lb && typeof lb.metric_mode === "string") ? lb.metric_mode : "agentic";
-
-        applyModeUI(mode);
-
-        document.getElementById("lastUpdated").textContent = (lb && lb.generated_at) ? lb.generated_at : "Unknown";
-        document.getElementById("runId").textContent = (lb && lb.active_run && lb.active_run.run_id) ? lb.active_run.run_id : "--";
-        document.getElementById("tier").textContent = (lb && lb.active_run && lb.active_run.tier) ? lb.active_run.tier : "--";
-        document.getElementById("totalTokens").textContent = (lb && lb.summary) ? fmtNum(lb.summary.total_tokens) : "--";
-
-        // Metric cards (switch labels by benchmark mode).
-        const k1 = document.getElementById("metricK1");
-        const v1 = document.getElementById("metricV1");
-        const k2 = document.getElementById("metricK2");
-        const v2 = document.getElementById("metricV2");
-
-        if (mode === "prompt") {
-          k1.textContent = "Avg quality";
-          k2.textContent = "Avg success";
-          v1.textContent = (lb && lb.summary && typeof lb.summary.avg_quality_score === "number")
-            ? fmtNum(lb.summary.avg_quality_score)
-            : "--";
-          v2.textContent = (lb && lb.summary && typeof lb.summary.avg_success_rate === "number")
-            ? fmtPctFraction(lb.summary.avg_success_rate)
-            : "--";
-        } else {
-          k1.textContent = "Avg profit";
-          k2.textContent = "Avg ROI";
-          v1.textContent = (lb && lb.summary && typeof lb.summary.avg_total_profit === "number")
-            ? fmtMoney(lb.summary.avg_total_profit)
-            : "--";
-          v2.textContent = (lb && lb.summary && typeof lb.summary.avg_roi_pct === "number")
-            ? fmtPct(lb.summary.avg_roi_pct)
-            : "--";
-        }
-
-        const active = !!(live && live.active);
-        const badge = document.getElementById("liveBadge");
-        if (active) badge.classList.remove("hidden");
-        else badge.classList.add("hidden");
-
-        const statusLine = document.getElementById("statusLine");
-        if (live && typeof live.status === "string") {
-          statusLine.textContent = "Current Status: " + live.status + " (" + (live.completed || 0) + "/" + (live.total || 0) + ")";
-        } else {
-          statusLine.textContent = "Status: awaiting data.";
-        }
-
-        const rows = document.getElementById("rows");
-        if (!rankings.length) {
-          rows.innerHTML = '<tr><td colspan="8" class="muted">No data yet.</td></tr>';
-          return;
-        }
-
-        rows.innerHTML = rankings.map(r => {
-          if (mode === "prompt") {
-            const q = (typeof r.quality_score === "number") ? r.quality_score : 0;
-            const sr = (typeof r.success_rate === "number") ? r.success_rate : 0;
-            const rt = (typeof r.avg_response_time === "number") ? r.avg_response_time : null;
-            const ec = (typeof r.error_count === "number") ? r.error_count : ((r.success === false) ? 1 : 0);
-            return `
-              <tr>
-                <td><span class="rank">${r.rank}</span></td>
-                <td class="mono">${(r.model_slug || r.model_name || "unknown")}</td>
-                <td>${(r.provider || "unknown")}</td>
-                <td><span class="pill ${profitClass(q - 0.85)}">${fmtNum(q)}</span></td>
-                <td><span class="pill ${sr >= 1.0 ? "q-good" : sr >= 0.8 ? "q-warn" : "q-bad"}">${fmtPctFraction(sr)}</span></td>
-                <td class="mono">${fmtSec(rt)}</td>
-                <td><span class="pill ${ec > 0 ? "q-bad" : "q-good"}">${fmtNum(ec)}</span></td>
-                <td class="mono">${fmtNum(r.total_tokens)}</td>
-              </tr>
-            `;
-          }
-
-          const p = (typeof r.total_profit === "number") ? r.total_profit : null;
-          const roi = (typeof r.roi_pct === "number") ? r.roi_pct : null;
-          const calls = (typeof r.llm_calls === "number") ? r.llm_calls : null;
-          const avgCall = (typeof r.avg_call_seconds === "number") ? r.avg_call_seconds : null;
-          const tokens = (typeof r.total_tokens === "number") ? r.total_tokens : null;
-          return `
-            <tr>
-              <td><span class="rank">${r.rank}</span></td>
-              <td class="mono">${(r.model_slug || r.model_name || "unknown")}</td>
-              <td>${(r.provider || "unknown")}</td>
-              <td><span class="pill ${profitClass(p)}">${fmtMoney(p)}</span></td>
-              <td><span class="pill ${profitClass(roi)}">${roi === null ? "--" : fmtPct(roi)}</span></td>
-              <td class="mono">${calls === null ? "--" : fmtNum(calls)}</td>
-              <td>${fmtSec(avgCall)}</td>
-              <td class="mono">${fmtNum(tokens)}</td>
-            </tr>
-          `;
-        }).join("");
-      }
-
-      function leaderboardPath() {
-        const qs = new URLSearchParams(window.location.search);
-        const m = (qs.get("mode") || "").toLowerCase();
-        if (m === "prompt") return "api/leaderboard_prompt.json";
-        if (m === "agentic") return "api/leaderboard_agentic.json";
-        return "api/leaderboard.json";
-      }
-
-      async function tick() {
-        try {
-          const lbPath = leaderboardPath();
-          const [lb, live] = await Promise.all([
-            fetchJson(lbPath).catch(() => fetchJson("api/leaderboard.json")),
-            fetchJson("api/live.json").catch(() => null),
-          ]);
-          render(lb, live);
-        } catch (e) {
-          const rows = document.getElementById("rows");
-          rows.innerHTML = '<tr><td colspan="8" class="muted">Failed to load leaderboard.json</td></tr>';
-        }
-      }
-
-      tick();
-      setInterval(tick, 10000);
-    </script>
-  </body>
+        <p class="links">
+          <a href="https://github.com/Bender1011001/FBA-Bench/blob/main/experiments/README.md">Protocol</a>
+          <a href="https://github.com/Bender1011001/FBA-Bench/blob/main/scripts/price_response.py">Python source</a>
+          <a href="https://github.com/Bender1011001/FBA-Bench/blob/main/experiments/t2_price_response.json">Per-seed JSON</a>
+        </p>
+      </div>
+    </section>
+    <section class="archive" id="records" aria-labelledby="archive-title">
+      <div>
+        <p class="eyebrow"><span class="index">04</span> February 2026</p>
+        <h2 id="archive-title">Saved agent runs</h2>
+        <p>The archive contains six model records. Two have no recorded errors, two report parsing errors and two have missing output with conflicting run IDs. These records cannot establish a reliable ranking.</p>
+        <p><a href="https://github.com/Bender1011001/FBA-Bench/blob/main/experiments/t2_inventory.json">Read the inventory</a> · <a href="https://github.com/Bender1011001/FBA-Bench/tree/main/public_results/agentic/openrouter_tier_runs/t2">Original files</a></p>
+      </div>
+      <div>
+        <table class="records">
+          <caption class="sr-only">T2 run records in provider order</caption>
+          <thead><tr><th scope="col">Model</th><th scope="col">Record status</th></tr></thead>
+          <tbody>
+            <tr data-state="no_recorded_errors"><th scope="row">claude-opus-4.6<small>anthropic</small></th><td>No recorded errors</td></tr>
+            <tr data-state="missing_output"><th scope="row">deepseek-r1<small>deepseek</small></th><td>Missing output</td></tr>
+            <tr data-state="recorded_errors"><th scope="row">gemini-3-pro-preview<small>google</small></th><td>Parsing error</td></tr>
+            <tr data-state="no_recorded_errors"><th scope="row">llama-3.3-70b-instruct<small>meta-llama</small></th><td>No recorded errors</td></tr>
+            <tr data-state="missing_output"><th scope="row">gpt-5.2<small>openai</small></th><td>Missing output</td></tr>
+            <tr data-state="recorded_errors"><th scope="row">grok-4.1-fast<small>x-ai</small></th><td>Parsing error</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="footer-name">FBA-Bench</div>
+      <div class="footer-links">
+        <a href="docs/">Documentation</a><a href="monitor.html">Run monitor</a>
+        <a href="contact.html">Contact</a><a href="docs/#sponsorship.md">Sponsorship</a>
+        <a href="docs/#terms.md">Terms</a><a href="docs/#privacy.md">Privacy</a><a href="docs/#disclaimer.md">Disclaimer</a>
+      </div>
+    </div>
+  </footer>
+</body>
 </html>

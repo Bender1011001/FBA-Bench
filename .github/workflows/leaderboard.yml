@@ -6,6 +6,9 @@ on:
     paths:
       - "public_results/**"
       - "tools/build_live_leaderboard.py"
+      - "tools/render_study.py"
+      - "site/**"
+      - "experiments/*.json"
       - "generate_github_pages.py"
       - "docs/**"
   push:
@@ -13,6 +16,9 @@ on:
     paths:
       - "public_results/**"
       - "tools/build_live_leaderboard.py"
+      - "tools/render_study.py"
+      - "site/**"
+      - "experiments/*.json"
       - "generate_github_pages.py"
       - "docs/**"
   workflow_dispatch:
@@ -31,7 +37,10 @@ jobs:
 
       - name: Build static site + API snapshots
         run: |
-          python generate_github_pages.py
+          python -S generate_github_pages.py --check --json
+          python -S generate_github_pages.py
+          python -S generate_github_pages.py --check --json
+          git diff --exit-code -- docs/
           touch docs/.nojekyll
 
       - name: Validate JSON outputs
@@ -47,4 +56,3 @@ jobs:
         with:
           name: docs-site
           path: docs/
-

@@ -31,7 +31,7 @@ If `aiohttp` is missing during collection, install the test group with `poetry i
 
 ## Broader checks
 
-With GNU Make, run `make ci-local` for the package checks, tests and local site build. The site generator writes to `docs/`, including generated timestamps. Review the diff before committing generated outputs. `make test-all` runs the suite with coverage reporting. `make type-check` reports typing issues without blocking the build. `make type-check-strict` is the separate strict check. The repository still has outstanding type errors. Passing the runtime suite does not establish complete type coverage.
+With GNU Make, run `make ci-local` for the package checks, tests and local site build. `python generate_github_pages.py --check` verifies the public study against the saved inputs. `python generate_github_pages.py` refreshes `docs/`. Rebuilding unchanged inputs preserves the snapshot timestamp. `make test-all` runs the suite with coverage reporting. `make type-check` reports typing issues without blocking the build. `make type-check-strict` is the separate strict check. The repository still has outstanding type errors. Passing the runtime suite does not establish complete type coverage.
 
 ## API
 

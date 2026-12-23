@@ -36,7 +36,7 @@ A prompt task evaluates an individual response. A simulation also depends on the
 
 The [February 2026 T2 snapshot](public_results/agentic/openrouter_tier_runs/t2) contains six model entries. Two have no reported errors. Two report success alongside parsing errors. The other two report missing output, and their summary and detail files refer to different runs. A missing output provides no evidence for a score of zero.
 
-[Per-model inventory](experiments/t2_inventory.json) · [Classification code](scripts/audit_t2_records.py) · [Historical web interface](https://fbabench.com)
+[Per-model inventory](experiments/t2_inventory.json) · [Classification code](scripts/audit_t2_records.py) · [Study website](https://fbabench.com) · [Local preview](docs/leaderboard_publisher.md)
 
 ## Work on the simulator
 

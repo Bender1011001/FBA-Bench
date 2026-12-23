@@ -10,9 +10,13 @@ on:
       - '!docs/**/*.md'
       - 'public_results/**'
       - 'generate_github_pages.py'
+      - 'tools/render_study.py'
+      - 'tools/build_live_leaderboard.py'
+      - 'experiments/*.json'
+      - 'site/**'
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -30,19 +34,28 @@ jobs:
 
       - name: Build static site
         run: |
-          python generate_github_pages.py
+          python -S generate_github_pages.py --check
+          python -S generate_github_pages.py
+          git diff --exit-code -- docs/
           # Ensure GitHub Pages serves files under docs/ that start with "_"
           # (Jekyll ignores them unless .nojekyll exists).
           touch docs/.nojekyll
 
+      - name: Report static build without a configured GitHub Pages site
+        if: github.event_name == 'push' && !github.event.repository.has_pages
+        run: echo "Static site verified. GitHub Pages is disabled on this repository."
+
       - name: Setup Pages
+        if: github.event_name == 'workflow_dispatch' || github.event.repository.has_pages
         uses: actions/configure-pages@v5
 
       - name: Upload artifact
+        if: github.event_name == 'workflow_dispatch' || github.event.repository.has_pages
         uses: actions/upload-pages-artifact@v3
         with:
           path: './docs'
 
       - name: Deploy to GitHub Pages
+        if: github.event_name == 'workflow_dispatch' || github.event.repository.has_pages
         id: deployment
         uses: actions/deploy-pages@v4

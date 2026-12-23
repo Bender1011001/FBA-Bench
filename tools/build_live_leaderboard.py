@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,7 +36,11 @@ def _read_json(path: Path) -> Any:
 
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
 def _provider_from_slug(model_slug: str) -> str:
@@ -80,6 +85,7 @@ class Record:
     timestamp: str
     metrics: Dict[str, Any]
     success: bool
+    in_progress: bool = False
 
     @property
     def provider(self) -> str:
@@ -89,76 +95,27 @@ class Record:
     def is_agentic(self) -> bool:
         # Agentic sim emits profit/ROI metrics; prompt-scoring emits quality metrics.
         m = self.metrics
-        return any(k in m for k in ("total_profit", "roi_pct", "llm_calls", "avg_call_seconds"))
+        return any(
+            k in m for k in ("total_profit", "roi_pct", "llm_calls", "avg_call_seconds")
+        )
 
-    @property
-    def quality_score(self) -> float:
-        try:
-            return float(self.metrics.get("avg_quality_score") or 0.0)
-        except Exception:
-            return 0.0
-
-    @property
-    def success_rate(self) -> float:
-        try:
-            return float(self.metrics.get("success_rate") or 0.0)
-        except Exception:
-            return 0.0
-
-    @property
-    def avg_response_time(self) -> float:
-        try:
-            return float(self.metrics.get("avg_response_time") or 0.0)
-        except Exception:
-            return 0.0
-
-    @property
-    def total_tokens(self) -> int:
-        try:
-            return int(self.metrics.get("total_tokens") or 0)
-        except Exception:
-            return 0
-
-    @property
-    def total_profit(self) -> float:
-        try:
-            return float(self.metrics.get("total_profit") or 0.0)
-        except Exception:
-            return 0.0
-
-    @property
-    def roi_pct(self) -> float:
-        try:
-            return float(self.metrics.get("roi_pct") or 0.0)
-        except Exception:
-            return 0.0
-
-    @property
-    def tokens_used(self) -> int:
-        # Agentic sim uses tokens_used; prompt scoring uses total_tokens.
-        if "tokens_used" in self.metrics:
-            try:
-                return int(self.metrics.get("tokens_used") or 0)
-            except Exception:
-                return 0
-        return self.total_tokens
-
-    @property
-    def llm_calls(self) -> int:
-        try:
-            return int(self.metrics.get("llm_calls") or 0)
-        except Exception:
-            return 0
-
-    @property
-    def avg_call_seconds(self) -> Optional[float]:
-        v = self.metrics.get("avg_call_seconds")
-        if v is None:
+    def number(self, key: str, digits: int = 2) -> Optional[float]:
+        value = self.metrics.get(key)
+        if value is None or isinstance(value, bool):
             return None
         try:
-            return float(v)
-        except Exception:
+            x = float(value)
+        except (TypeError, ValueError, OverflowError):
             return None
+        return round(x, digits) if math.isfinite(x) else None
+
+    def count(self, key: str) -> Optional[int]:
+        value = self.metrics.get(key)
+        if type(value) is int and value >= 0:
+            return value
+        if isinstance(value, str) and value.isascii() and value.isdigit():
+            return int(value)
+        return None
 
 
 def load_records(summary_path: Path) -> List[Record]:
@@ -180,213 +137,237 @@ def load_records(summary_path: Path) -> List[Record]:
                 model_slug=model_slug,
                 tier=str(item.get("tier") or "T2"),
                 run_id=str(item.get("run_id") or "unknown"),
-                timestamp=str(item.get("timestamp") or _utc_now_iso()),
+                timestamp=str(item.get("timestamp") or ""),
                 metrics=dict(item.get("metrics") or {}),
-                success=bool(item.get("success")),
+                success=item.get("success") is True,
             )
         )
     return out
 
 
-def select_current_run(records: List[Record], live_json_path: Path) -> Tuple[Optional[str], bool]:
+def select_current_run(
+    records: List[Record], live_json_path: Path
+) -> Tuple[Optional[str], bool]:
     if live_json_path.exists():
         try:
             live = _read_json(live_json_path)
             run_id = live.get("run_id")
-            active = bool(live.get("active"))
-            if isinstance(run_id, str) and run_id:
-                return run_id, active
+            if live.get("active") is True and isinstance(run_id, str) and run_id:
+                return run_id, True
         except Exception:
             pass
 
-    # Fall back to most recent run_id by timestamp.
-    if not records:
-        return None, False
-    recs_sorted = sorted(records, key=lambda r: r.timestamp, reverse=True)
-    return recs_sorted[0].run_id, False
+    return latest_run(records), False
+
+
+def _time(record: Record) -> datetime:
+    try:
+        value = datetime.fromisoformat(record.timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def latest_run(records: List[Record]) -> Optional[str]:
+    return max(records, key=_time).run_id if records else None
 
 
 def _records_from_live_progress(
     *, live: Dict[str, Any], tier: str, run_id: str
 ) -> List[Record]:
-    """
-    Create synthetic in-progress records from docs/api/live.json so the leaderboard
-    can update while long agentic simulations are running.
-    """
-    progress = live.get("progress") or {}
+    """Progress updates are provisional and never count as final observations."""
+    if live.get("run_id") != run_id or live.get("active") is not True:
+        return []
+    progress = live.get("progress")
     if not isinstance(progress, dict):
         return []
-
-    out: List[Record] = []
-    for model_slug, p in progress.items():
-        if not isinstance(model_slug, str) or not model_slug:
+    out = []
+    for slug, item in progress.items():
+        if not isinstance(slug, str) or not slug or not isinstance(item, dict):
             continue
-        if not isinstance(p, dict):
-            continue
-
-        profit_so_far = p.get("profit_so_far")
-        capital = p.get("capital")
-        roi_pct = None
-        try:
-            pf = float(profit_so_far) if profit_so_far is not None else None
-            cap = float(capital) if capital is not None else None
-            if pf is not None and cap is not None:
-                start_cap = cap - pf  # capital = starting_capital + profit_so_far in this sim
-                if start_cap != 0:
-                    roi_pct = (pf / start_cap) * 100.0
-        except Exception:
-            roi_pct = None
-
-        # Map progress into the same metric keys as summarize_agentic_run() emits.
-        metrics = {
-            "total_profit": profit_so_far,
-            "tokens_used": p.get("tokens_used"),
-            "llm_calls": p.get("llm_calls"),
-            # live.json has last_call_seconds; use it as a best-effort proxy until completion.
-            "avg_call_seconds": p.get("last_call_seconds"),
-            "roi_pct": roi_pct,
-            "errors": [],
-        }
-        ts = str(p.get("timestamp") or _utc_now_iso())
         out.append(
             Record(
-                model_slug=model_slug,
+                model_slug=slug,
                 tier=tier,
                 run_id=run_id,
-                timestamp=ts,
-                metrics=metrics,
-                success=True,
+                timestamp=str(item.get("timestamp") or live.get("updated_at") or ""),
+                metrics={
+                    "total_profit": item.get("profit_so_far"),
+                    "tokens_used": item.get("tokens_used"),
+                    "llm_calls": item.get("llm_calls"),
+                },
+                success=False,
+                in_progress=True,
             )
         )
     return out
 
 
-def build_leaderboard(
-    records: List[Record], *, run_id: Optional[str], tier: str, active: bool, live: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
-    filtered = [r for r in records if r.tier.upper() == tier.upper()]
-    if run_id:
-        filtered = [r for r in filtered if r.run_id == run_id]
-
-    if active and run_id and live:
-        filtered.extend(_records_from_live_progress(live=live, tier=tier, run_id=run_id))
-
-    # Keep last record per model (should be 1 per model per run anyway).
-    by_model: Dict[str, Record] = {}
-    for r in sorted(filtered, key=lambda rr: rr.timestamp, reverse=True):
-        by_model.setdefault(r.model_slug, r)
-
-    values = list(by_model.values())
-    metric_mode = "agentic" if any(r.is_agentic for r in values) else "prompt"
-    if metric_mode == "agentic":
-        # Keep failures visible, but push them below successful runs.
-        ranked = sorted(
-            values,
-            key=lambda r: (bool(r.success), r.total_profit, r.roi_pct, r.tokens_used),
-            reverse=True,
-        )
+def _row(r: Record, agentic: bool) -> Dict[str, Any]:
+    errors = r.metrics.get("errors") or []
+    error_count = len(errors) if isinstance(errors, list) else 1
+    primary = r.number("total_profit") if agentic else r.number("avg_quality_score", 3)
+    if r.in_progress:
+        status = "in_progress"
+    elif not r.success or primary is None or r.is_agentic != agentic:
+        status = "missing_output"
+    elif error_count:
+        status = "recorded_errors"
     else:
-        ranked = sorted(
-            values,
-            key=lambda r: (bool(r.success), r.quality_score, r.success_rate),
-            reverse=True,
-        )
+        status = "completed"
+    has_result = status in ("completed", "recorded_errors")
+    return {
+        "rank": None,
+        "badge": None,
+        "record_status": status,
+        "model_name": _model_name_from_slug(r.model_slug),
+        "model_slug": r.model_slug,
+        "provider": _provider_display(r.provider),
+        "tier": _tier_bucket(r.model_slug),
+        "quality_score": primary if has_result and not agentic else None,
+        "success_rate": (
+            r.number("success_rate", 3) if has_result and not agentic else None
+        ),
+        "avg_response_time": (
+            r.number("avg_response_time") if has_result and not agentic else None
+        ),
+        "total_tokens": r.count(
+            "tokens_used" if "tokens_used" in r.metrics else "total_tokens"
+        ),
+        "total_profit": primary if has_result and agentic else None,
+        "profit_so_far": primary if r.in_progress and agentic else None,
+        "roi_pct": r.number("roi_pct", 3) if has_result and agentic else None,
+        "llm_calls": r.count("llm_calls") if agentic else None,
+        "avg_call_seconds": (
+            r.number("avg_call_seconds") if has_result and agentic else None
+        ),
+        "error_count": error_count,
+        "total_runs": 0 if r.in_progress else 1,
+        "timestamp": r.timestamp or None,
+        "run_id": r.run_id,
+        "success": r.success,
+    }
 
-    rankings: List[Dict[str, Any]] = []
-    total_tokens = 0
-    total_profit_sum = 0.0
-    roi_sum = 0.0
-    roi_count = 0
-    llm_calls_sum = 0
-    for i, r in enumerate(ranked, start=1):
-        total_tokens += r.tokens_used
-        if metric_mode == "agentic":
-            total_profit_sum += r.total_profit
-            roi_sum += r.roi_pct
-            roi_count += 1
-            llm_calls_sum += r.llm_calls
-        badge = "stable"
-        if i == 1:
-            badge = "gold"
-        elif i == 2:
-            badge = "silver"
-        elif i == 3:
-            badge = "bronze"
 
-        rankings.append(
-            {
-                "rank": i,
-                "model_name": _model_name_from_slug(r.model_slug),
-                "model_slug": r.model_slug,
-                "provider": _provider_display(r.provider),
-                "tier": _tier_bucket(r.model_slug),
-                # Prompt-scoring metrics (may be absent in agentic mode).
-                "quality_score": round(r.quality_score, 3) if metric_mode == "prompt" else None,
-                "success_rate": round(r.success_rate, 3) if metric_mode == "prompt" else None,
-                "avg_response_time": round(r.avg_response_time, 2) if metric_mode == "prompt" else None,
-                "total_tokens": int(r.tokens_used),
-                # Agentic metrics (may be absent in prompt mode).
-                "total_profit": round(r.total_profit, 2) if metric_mode == "agentic" else None,
-                "roi_pct": round(r.roi_pct, 3) if metric_mode == "agentic" else None,
-                "llm_calls": int(r.llm_calls) if metric_mode == "agentic" else None,
-                "avg_call_seconds": round(r.avg_call_seconds, 2) if (metric_mode == "agentic" and r.avg_call_seconds is not None) else None,
-                # Debug/diagnostic.
-                "error_count": int(len(r.metrics.get("errors") or [])),
-                "total_runs": 1,
-                "badge": badge,
-                "timestamp": r.timestamp,
-                "run_id": r.run_id,
-                "success": r.success,
-            }
-        )
+def build_leaderboard(
+    records: List[Record],
+    *,
+    run_id: Optional[str],
+    tier: str,
+    active: bool,
+    live: Optional[Dict[str, Any]] = None,
+    mode: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Rank complete single-run snapshots only. Retain every other row for review."""
+    filtered = [
+        r
+        for r in records
+        if r.tier.upper() == tier.upper() and (not run_id or r.run_id == run_id)
+    ]
+    by_model: Dict[str, Record] = {}
+    for r in sorted(filtered, key=_time, reverse=True):
+        by_model.setdefault(r.model_slug, r)
+    if active and run_id and live:
+        for r in _records_from_live_progress(live=live, tier=tier, run_id=run_id):
+            by_model.setdefault(r.model_slug, r)
+    values = list(by_model.values())
+    metric_mode = mode or ("agentic" if any(r.is_agentic for r in values) else "prompt")
+    if metric_mode not in ("prompt", "agentic"):
+        raise ValueError(f"Unsupported metric mode {metric_mode!r}")
+    agentic = metric_mode == "agentic"
+    rows = [_row(r, agentic) for r in sorted(values, key=lambda item: item.model_slug)]
+    rankable = (
+        bool(rows)
+        and not active
+        and all(row["record_status"] == "completed" for row in rows)
+        and len({r.run_id for r in filtered}) == 1
+        and all(r.run_id and r.run_id != "unknown" for r in filtered)
+    )
+    if rankable:
+        primary = "total_profit" if agentic else "quality_score"
+        rows.sort(key=lambda row: row[primary], reverse=True)
+        for i, row in enumerate(rows):
+            tied = i > 0 and row[primary] == rows[i - 1][primary]
+            rank = rows[i - 1]["rank"] if tied else i + 1
+            row["rank"] = rank
+            row["badge"] = {1: "gold", 2: "silver", 3: "bronze"}.get(rank, "stable")
 
-    avg_quality = 0.0
-    avg_success = 0.0
-    avg_profit = 0.0
-    avg_roi = 0.0
-    if rankings:
-        if metric_mode == "prompt":
-            avg_quality = sum(float(r["quality_score"] or 0.0) for r in rankings) / len(rankings)
-            avg_success = sum(float(r["success_rate"] or 0.0) for r in rankings) / len(rankings)
-        else:
-            avg_profit = total_profit_sum / float(len(rankings))
-            avg_roi = (roi_sum / float(roi_count)) if roi_count else 0.0
+    def aggregate(
+        key: str, *, mean: bool = False, digits: int = 2, costs: bool = False
+    ) -> Any:
+        if (
+            not rows
+            or (not costs and not rankable)
+            or any(r[key] is None for r in rows)
+        ):
+            return None
+        total = sum(r[key] for r in rows)
+        return round(total / len(rows) if mean else total, digits)
 
-    payload: Dict[str, Any] = {
-        "generated_at": _utc_human(_utc_now_iso()),
+    leading = [r for r in rows if r["rank"] == 1]
+    return {
+        "generated_at": _utc_human(),
         "benchmark_version": "2026.02-live",
         "metric_mode": metric_mode,
-        "active_run": {
-            "active": active,
-            "run_id": run_id,
-            "tier": tier,
-        },
-        "total_models": len(rankings),
+        "active_run": {"active": active, "run_id": run_id, "tier": tier},
+        "total_models": len(rows),
+        "ranked": rankable,
         "summary": {
-            # Prompt-scoring summary.
-            "avg_quality_score": round(avg_quality, 3) if metric_mode == "prompt" else None,
-            "avg_success_rate": round(avg_success, 3) if metric_mode == "prompt" else None,
-            # Agentic summary.
-            "avg_total_profit": round(avg_profit, 2) if metric_mode == "agentic" else None,
-            "avg_roi_pct": round(avg_roi, 3) if metric_mode == "agentic" else None,
-            "total_profit_sum": round(total_profit_sum, 2) if metric_mode == "agentic" else None,
-            "total_llm_calls": int(llm_calls_sum) if metric_mode == "agentic" else None,
-            "total_tokens": int(total_tokens),
-            "total_runs": int(len(rankings)),
-            "top_performer": rankings[0]["model_name"] if rankings else None,
+            "avg_quality_score": aggregate("quality_score", mean=True, digits=3),
+            "avg_success_rate": aggregate("success_rate", mean=True, digits=3),
+            "avg_total_profit": aggregate("total_profit", mean=True),
+            "avg_roi_pct": aggregate("roi_pct", mean=True, digits=3),
+            "total_profit_sum": aggregate("total_profit"),
+            "total_llm_calls": aggregate("llm_calls", costs=True),
+            "total_tokens": aggregate("total_tokens", costs=True),
+            "total_runs": sum(r["total_runs"] for r in rows),
+            "top_performer": leading[0]["model_name"] if len(leading) == 1 else None,
         },
-        "rankings": rankings,
+        "rankings": rows,
     }
-    return payload
+
+
+def save_snapshot(data: Dict[str, Any], leaderboard: Path, top10: Path) -> None:
+    """Maintain the legacy JSON paths and keep timestamps stable on identical reruns."""
+    if leaderboard.exists():
+        previous = _read_json(leaderboard)
+        if isinstance(previous, dict) and previous.get("generated_at"):
+            preserved = {**data, "generated_at": previous["generated_at"]}
+            if previous == preserved:
+                data = preserved
+    _write_json(leaderboard, data)
+    ranked = [row for row in data["rankings"] if row.get("rank") is not None]
+    _write_json(top10, {"generated_at": data["generated_at"], "rankings": ranked[:10]})
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build docs/api leaderboard JSON from batch_runner results.")
+    ap = argparse.ArgumentParser(
+        description="Build docs/api leaderboard JSON from batch_runner results."
+    )
     ap.add_argument("--tier", default="T2", help="Tier to build (T0/T1/T2).")
-    ap.add_argument("--results-root", default="results/openrouter_tier_runs", help="Results root directory.")
-    ap.add_argument("--output-leaderboard", default="docs/api/leaderboard.json", help="Output leaderboard.json path.")
-    ap.add_argument("--output-top10", default="docs/api/top10.json", help="Output top10.json path.")
-    ap.add_argument("--live-json", default="docs/api/live.json", help="Live status/heartbeat JSON path.")
+    ap.add_argument(
+        "--results-root",
+        default="results/openrouter_tier_runs",
+        help="Results root directory.",
+    )
+    ap.add_argument(
+        "--output-leaderboard",
+        default="docs/api/leaderboard.json",
+        help="Output leaderboard.json path.",
+    )
+    ap.add_argument(
+        "--output-top10", default="docs/api/top10.json", help="Output top10.json path."
+    )
+    ap.add_argument(
+        "--live-json",
+        default="docs/api/live.json",
+        help="Live status/heartbeat JSON path.",
+    )
+    ap.add_argument(
+        "--json",
+        action="store_true",
+        help="Print a machine-readable publication summary",
+    )
     args = ap.parse_args()
 
     summary_path = Path(args.results_root) / args.tier.lower() / "summary.json"
@@ -400,10 +381,25 @@ def main() -> int:
             live_payload = None
 
     run_id, active = select_current_run(records, live_path)
-    lb = build_leaderboard(records, run_id=run_id, tier=args.tier, active=active, live=live_payload)
+    lb = build_leaderboard(
+        records, run_id=run_id, tier=args.tier, active=active, live=live_payload
+    )
 
-    _write_json(Path(args.output_leaderboard), lb)
-    _write_json(Path(args.output_top10), {"generated_at": lb["generated_at"], "rankings": lb.get("rankings", [])[:10]})
+    save_snapshot(lb, Path(args.output_leaderboard), Path(args.output_top10))
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "path": args.output_leaderboard,
+                    "records": lb["total_models"],
+                    "ranked": lb["ranked"],
+                }
+            )
+        )
+    else:
+        print(
+            f"{lb['total_models']} records, ranked={lb['ranked']}. Saved {args.output_leaderboard}"
+        )
     return 0
 
 

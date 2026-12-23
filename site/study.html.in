@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FBA-Bench · A pricing experiment in a simulated market</title>
+  <!-- STUDY_META -->
+  <link rel="stylesheet" href="study.css">
+  <script src="study.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#experiment">Skip to the experiment</a>
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>FBA-Bench</a>
+      <div class="navlinks">
+        <a href="#records">Run archive</a>
+        <a href="docs/">Docs</a>
+        <a class="source" href="https://github.com/Bender1011001/FBA-Bench">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section id="experiment" aria-labelledby="question" class="experiment">
+      <div class="intro">
+        <p class="eyebrow"><span class="index">01</span> Market simulation</p>
+        <h1 id="question">What happens when a seller raises the price?</h1>
+        <p class="lead">In the original simulator, almost nothing. A higher asking price also raised buyers’ budgets.</p>
+        <p>We replayed the same orders with buyer budgets fixed around <strong>$10</strong>. Raising the price from $9 to $11 cut the share of orders filled from <strong>100%</strong> to <strong><!-- AT_ELEVEN -->%</strong>.</p>
+        <div class="actions">
+          <a class="button" href="#reproduce">Reproduce the result <span aria-hidden="true">↓</span></a>
+          <a class="textlink" href="https://github.com/Bender1011001/FBA-Bench/blob/main/analysis_example.ipynb">Notebook <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <figure class="plot" aria-labelledby="plot-title">
+        <div class="plot-head">
+          <h2 id="plot-title">Orders filled</h2>
+          <span class="mono">T2 &nbsp;/&nbsp; <!-- N_OFFERS --> offers</span>
+        </div>
+        <div class="legend" id="readout" aria-live="polite" aria-atomic="true">
+          <div><span><i class="series original"></i>Original rule</span><strong id="relative"><!-- RATE_REL -->%</strong><small id="relative-n"><!-- ORDERS_REL --> orders</small></div>
+          <div><span><i class="series fixed"></i>Fixed market</span><strong id="fixed"><!-- RATE_FIXED -->%</strong><small id="fixed-n"><!-- ORDERS_FIXED --> orders</small></div>
+        </div>
+        <div class="chart">
+          <!-- PRICE_CHART -->
+        </div>
+        <div class="control" hidden>
+          <label for="price">Seller price</label>
+          <input id="price" type="range" value="<!-- AT_PRICE -->" min="0" max="<!-- LAST_PRICE -->" step="1" aria-describedby="hint">
+          <output for="price" id="price-label">$<!-- INITIAL_PRICE --></output>
+        </div>
+        <figcaption id="hint">Each point shows the share of offered orders filled in full.</figcaption>
+      </figure>
+    </section>
+    <section class="methods" aria-labelledby="method-title">
+      <div>
+        <p class="eyebrow"><span class="index">02</span> Study design</p>
+        <h2 id="method-title">One set of orders. <br>Two budget rules.</h2>
+        <p>FBA-Bench is an experimental e-commerce simulator for AI agents. This experiment isolates a market rule before introducing any agents. The results apply to this simulator alone.</p>
+      </div>
+      <div>
+        <dl class="spec">
+          <div><dt>Random seeds</dt><dd><!-- N_SEEDS --></dd></div>
+          <div><dt>Days per seed</dt><dd><!-- DAYS --></dd></div>
+          <div><dt>Prices tested</dt><dd><!-- N_PRICES --></dd></div>
+        </dl>
+        <p>Inventory stayed high, random shocks were off and the requested quantities matched across runs. The original rule centers each budget on the asking price. The fixed rule draws budgets from $9 to $11 regardless of the seller’s price.</p>
+        <p>Both rules filled <!-- AT_TEN --> orders at $10. At the separate $20 stress test, the original rule filled <!-- STRESS_REL --> orders and the fixed market filled <!-- STRESS_FIXED -->.</p>
+        <details id="results">
+          <summary>All <!-- N_PRICES --> prices and order counts</summary>
+          <table class="results" data-offers="<!-- RAW_OFFERS -->">
+            <caption><!-- N_OFFERS --> offered orders per price and rule</caption>
+            <thead><tr><th scope="col">Price</th><th scope="col">Original</th><th scope="col">Fixed</th></tr></thead>
+            <tbody>
+              <!-- COUNTS_TABLE -->
+            </tbody>
+          </table>
+        </details>
+      </div>
+    </section>
+    <section class="replicate" id="reproduce" aria-labelledby="run-title">
+      <div>
+        <p class="eyebrow"><span class="index">03</span> Reproduction</p>
+        <h2 id="run-title">Run the experiment offline</h2>
+        <p>From the <a href="https://github.com/Bender1011001/FBA-Bench">repository root</a>, use Python 3.10 or newer. The check uses the standard library and needs no model key.</p>
+      </div>
+      <div>
+        <div class="codebox">
+          <code id="command">python scripts/price_response.py --check</code>
+          <button type="button" id="copy" hidden>Copy</button>
+        </div>
+        <p class="links">
+          <a href="https://github.com/Bender1011001/FBA-Bench/blob/main/experiments/README.md">Protocol</a>
+          <a href="https://github.com/Bender1011001/FBA-Bench/blob/main/scripts/price_response.py">Python source</a>
+          <a href="https://github.com/Bender1011001/FBA-Bench/blob/main/experiments/t2_price_response.json">Per-seed JSON</a>
+        </p>
+      </div>
+    </section>
+    <section class="archive" id="records" aria-labelledby="archive-title">
+      <div>
+        <p class="eyebrow"><span class="index">04</span> February 2026</p>
+        <h2 id="archive-title">Saved agent runs</h2>
+        <p>The archive contains six model records. Two have no recorded errors, two report parsing errors and two have missing output with conflicting run IDs. These records cannot establish a reliable ranking.</p>
+        <p><a href="https://github.com/Bender1011001/FBA-Bench/blob/main/experiments/t2_inventory.json">Read the inventory</a> · <a href="https://github.com/Bender1011001/FBA-Bench/tree/main/public_results/agentic/openrouter_tier_runs/t2">Original files</a></p>
+      </div>
+      <div>
+        <table class="records">
+          <caption class="sr-only">T2 run records in provider order</caption>
+          <thead><tr><th scope="col">Model</th><th scope="col">Record status</th></tr></thead>
+          <tbody>
+            <!-- RUN_TABLE -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="footer-name">FBA-Bench</div>
+      <div class="footer-links">
+        <a href="docs/">Documentation</a><a href="monitor.html">Run monitor</a>
+        <a href="contact.html">Contact</a><a href="docs/#sponsorship.md">Sponsorship</a>
+        <a href="docs/#terms.md">Terms</a><a href="docs/#privacy.md">Privacy</a><a href="docs/#disclaimer.md">Disclaimer</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
