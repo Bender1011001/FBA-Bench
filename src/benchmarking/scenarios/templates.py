@@ -16,9 +16,11 @@ from typing import Any, Dict, List
 # Import deterministic RNG for reproducible simulations
 try:
     from reproducibility.deterministic_rng import DeterministicRNG
+
     _HAS_DETERMINISTIC_RNG = True
 except ImportError:
     import random
+
     _HAS_DETERMINISTIC_RNG = False
 
 logger = logging.getLogger(__name__)
@@ -34,7 +36,7 @@ class ECommerceScenario(ScenarioTemplate):
 
     This scenario simulates an e-commerce environment where agents must manage
     product pricing, inventory, and marketing strategies.
-    
+
     All randomness uses deterministic RNG for perfect reproducibility.
     """
 
@@ -267,7 +269,7 @@ class ECommerceScenario(ScenarioTemplate):
             # Deterministic fallback: small fixed oscillation
             demand_change = 0.01 if (self.current_tick // 10) % 2 == 0 else -0.01
             seasonal_change = 0.005 if (self.current_tick // 10) % 3 == 0 else -0.005
-        
+
         self.market_demand += demand_change
         self.market_demand = max(0.5, min(1.5, self.market_demand))
 
@@ -296,11 +298,16 @@ class ECommerceScenario(ScenarioTemplate):
             # Calculate purchase probability based on economic factors
             price_factor = 1.0 - (product["current_price"] / 100.0)
             demand_factor = self.market_demand * self.seasonal_factor
-            customer_price_sensitivity = customer["preferences"].get("price_sensitivity", 0.5)
-            
+            customer_price_sensitivity = customer["preferences"].get(
+                "price_sensitivity", 0.5
+            )
+
             # More sophisticated purchase probability considering customer preferences
             purchase_probability = (
-                price_factor * demand_factor * (1 - customer_price_sensitivity * 0.5) * 0.15
+                price_factor
+                * demand_factor
+                * (1 - customer_price_sensitivity * 0.5)
+                * 0.15
             )
 
             purchase_roll = self._rng.random() if self._rng else 0.5
@@ -309,10 +316,12 @@ class ECommerceScenario(ScenarioTemplate):
                 max_affordable = int(customer["budget"] / product["current_price"])
                 if max_affordable > 0 and product["inventory"] > 0:
                     if self._rng:
-                        quantity = self._rng.randint(1, min(5, max_affordable, product["inventory"]))
+                        quantity = self._rng.randint(
+                            1, min(5, max_affordable, product["inventory"])
+                        )
                     else:
                         quantity = min(2, max_affordable, product["inventory"])
-                    
+
                     order = {
                         "customer_id": customer["id"],
                         "product_id": product["id"],
@@ -323,7 +332,9 @@ class ECommerceScenario(ScenarioTemplate):
                     self.orders.append(order)
 
                     # Update product inventory
-                    product["inventory"] = max(0, product["inventory"] - order["quantity"])
+                    product["inventory"] = max(
+                        0, product["inventory"] - order["quantity"]
+                    )
 
                     # Update customer budget
                     customer["budget"] -= order["price"] * order["quantity"]
@@ -336,16 +347,22 @@ class ECommerceScenario(ScenarioTemplate):
             if action_roll < 0.3:  # 30% chance to adjust (deterministic when seeded)
                 # Select products to adjust
                 if self._rng and len(self.products) > 3:
-                    selected_products = self._rng.sample(self.products, min(3, len(self.products)))
+                    selected_products = self._rng.sample(
+                        self.products, min(3, len(self.products))
+                    )
                 else:
-                    selected_products = self.products[:min(3, len(self.products))]
-                
+                    selected_products = self.products[: min(3, len(self.products))]
+
                 for product in selected_products:
                     if competitor["pricing_strategy"] == "aggressive":
-                        multiplier = self._rng.uniform(0.95, 0.99) if self._rng else 0.97
+                        multiplier = (
+                            self._rng.uniform(0.95, 0.99) if self._rng else 0.97
+                        )
                         product["current_price"] *= multiplier
                     elif competitor["pricing_strategy"] == "premium":
-                        multiplier = self._rng.uniform(1.01, 1.05) if self._rng else 1.03
+                        multiplier = (
+                            self._rng.uniform(1.01, 1.05) if self._rng else 1.03
+                        )
                         product["current_price"] *= multiplier
                     else:  # moderate
                         multiplier = self._rng.uniform(0.98, 1.02) if self._rng else 1.0
@@ -391,7 +408,7 @@ class ECommerceScenario(ScenarioTemplate):
         # Update metrics with CALCULATED customer satisfaction
         # (Based on real simulation data, NOT random values!)
         customer_satisfaction = self._calculate_customer_satisfaction()
-        
+
         ecommerce_metrics = {
             "total_revenue": total_revenue,
             "total_orders": total_orders,
@@ -418,28 +435,28 @@ class ECommerceScenario(ScenarioTemplate):
     def _calculate_customer_satisfaction(self) -> float:
         """
         Calculate customer satisfaction based on REAL simulation metrics.
-        
+
         This replaces the fake random.uniform(0.7, 0.95) approach with an
         evidence-based calculation derived from actual simulation state.
-        
+
         Factors considered:
         1. Order fulfillment rate (40% weight): Were products in stock?
         2. Price competitiveness (30% weight): Are prices reasonable?
         3. Inventory availability (20% weight): Can customers find what they want?
         4. Service quality proxy (10% weight): Based on order frequency
-        
+
         Returns:
             Customer satisfaction score (0.0 to 1.0)
         """
         if not self.orders and not self.products:
             return 0.5  # Neutral when no data
-        
+
         # Factor 1: Order fulfillment rate (40%)
         # Measured by: percentage of products with positive inventory
         products_in_stock = sum(1 for p in self.products if p.get("inventory", 0) > 0)
         in_stock_rate = products_in_stock / len(self.products) if self.products else 1.0
         fulfillment_score = in_stock_rate
-        
+
         # Factor 2: Price competitiveness (30%)
         # Measured by: how close current prices are to base prices (lower = better value)
         if self.products:
@@ -452,19 +469,23 @@ class ECommerceScenario(ScenarioTemplate):
                     # Score: 1.0 if at or below base, decreasing as price increases
                     price_score = max(0.0, min(1.0, 2.0 - ratio))
                     price_ratios.append(price_score)
-            price_competitiveness = sum(price_ratios) / len(price_ratios) if price_ratios else 0.7
+            price_competitiveness = (
+                sum(price_ratios) / len(price_ratios) if price_ratios else 0.7
+            )
         else:
             price_competitiveness = 0.7
-        
+
         # Factor 3: Inventory availability (20%)
         # Measured by: average inventory level relative to expected demand
         if self.products:
-            avg_inventory = sum(p.get("inventory", 0) for p in self.products) / len(self.products)
+            avg_inventory = sum(p.get("inventory", 0) for p in self.products) / len(
+                self.products
+            )
             # Normalize: assume 50 units is "good" inventory
             inventory_score = min(1.0, avg_inventory / 50.0)
         else:
             inventory_score = 0.5
-        
+
         # Factor 4: Service quality proxy (10%)
         # Measured by: order frequency relative to customer base
         if self.customers and self.orders:
@@ -473,15 +494,15 @@ class ECommerceScenario(ScenarioTemplate):
             service_score = min(1.0, orders_per_customer / 2.0)
         else:
             service_score = 0.3
-        
+
         # Weighted composite score
         satisfaction = (
-            fulfillment_score * 0.40 +
-            price_competitiveness * 0.30 +
-            inventory_score * 0.20 +
-            service_score * 0.10
+            fulfillment_score * 0.40
+            + price_competitiveness * 0.30
+            + inventory_score * 0.20
+            + service_score * 0.10
         )
-        
+
         # Clamp to valid range
         return max(0.0, min(1.0, satisfaction))
 
@@ -824,7 +845,9 @@ class HealthcareScenario(ScenarioTemplate):
                 }
             else:
                 # Deterministic fallback when no RNG available
-                condition = self.medical_conditions[len(self.patients) % len(self.medical_conditions)]
+                condition = self.medical_conditions[
+                    len(self.patients) % len(self.medical_conditions)
+                ]
                 patient = {
                     "id": f"patient_{len(self.patients)}",
                     "age": 45,
@@ -968,28 +991,28 @@ class HealthcareScenario(ScenarioTemplate):
     def _calculate_patient_satisfaction(self) -> float:
         """
         Calculate patient satisfaction based on REAL simulation metrics.
-        
+
         This replaces the fake random.uniform(0.7, 0.95) approach with an
         evidence-based calculation derived from actual simulation state.
-        
+
         Factors considered:
         1. Wait time factor (35% weight): Shorter waits = higher satisfaction
         2. Treatment success rate (35% weight): Successful treatments boost satisfaction
         3. Diagnosis coverage (20% weight): Percentage of patients diagnosed
         4. Staff availability (10% weight): Low workload = better attention
-        
+
         Returns:
             Patient satisfaction score (0.0 to 1.0)
         """
         if not self.patients:
             return 0.5  # Neutral when no patients
-        
+
         # Factor 1: Wait time factor (35%)
         # Lower wait times = higher satisfaction
         avg_wait = self._calculate_average_wait_time()
         # Assume 10 ticks is acceptable wait time, satisfaction decreases after
         wait_satisfaction = max(0.0, 1.0 - (avg_wait / 20.0))
-        
+
         # Factor 2: Treatment success rate (35%)
         recovered = [p for p in self.patients if p["status"] == "recovered"]
         if recovered:
@@ -997,15 +1020,16 @@ class HealthcareScenario(ScenarioTemplate):
             treatment_satisfaction = successful / len(recovered)
         else:
             treatment_satisfaction = 0.5  # Neutral when no recoveries yet
-        
+
         # Factor 3: Diagnosis coverage (20%)
         # Percentage of patients who have been diagnosed or treated
         non_waiting = sum(
-            1 for p in self.patients
+            1
+            for p in self.patients
             if p["status"] in ["diagnosed", "treating", "recovered"]
         )
         diagnosis_coverage = non_waiting / len(self.patients)
-        
+
         # Factor 4: Staff availability (10%)
         # Average workload per staff member (lower is better)
         if self.medical_staff:
@@ -1015,15 +1039,15 @@ class HealthcareScenario(ScenarioTemplate):
             availability = max(0.0, 1.0 - (avg_workload / 5.0))
         else:
             availability = 0.0
-        
+
         # Weighted composite score
         satisfaction = (
-            wait_satisfaction * 0.35 +
-            treatment_satisfaction * 0.35 +
-            diagnosis_coverage * 0.20 +
-            availability * 0.10
+            wait_satisfaction * 0.35
+            + treatment_satisfaction * 0.35
+            + diagnosis_coverage * 0.20
+            + availability * 0.10
         )
-        
+
         # Clamp to valid range
         return max(0.0, min(1.0, satisfaction))
 

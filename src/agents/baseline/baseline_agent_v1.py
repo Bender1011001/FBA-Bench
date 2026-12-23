@@ -49,16 +49,20 @@ class BaselineAgentV1(BaseAgent):
         if config:
             params = config.get("parameters", {}) if isinstance(config, dict) else {}
             # Allow creating from config dict
-            agent_id = agent_id or config.get("agent_id") or config.get("id") or "baseline_v1"
+            agent_id = (
+                agent_id or config.get("agent_id") or config.get("id") or "baseline_v1"
+            )
             min_margin_pct = float(params.get("min_margin_pct", min_margin_pct))
-            max_price_change_pct = float(params.get("max_price_change_pct", max_price_change_pct))
-        
+            max_price_change_pct = float(
+                params.get("max_price_change_pct", max_price_change_pct)
+            )
+
         super().__init__(agent_id or "baseline_v1", event_bus)
-        
-        # Stub toolbox if missing, to allow instantiation. 
+
+        # Stub toolbox if missing, to allow instantiation.
         # Runtime methods will fail or need to handle None if called.
-        self.toolbox = toolbox 
-        
+        self.toolbox = toolbox
+
         self.config = BaselineConfig(
             min_margin_pct=min_margin_pct, max_price_change_pct=max_price_change_pct
         )
@@ -83,7 +87,7 @@ class BaselineAgentV1(BaseAgent):
             if obs.found and obs.price is not None:
                 current_price = obs.price
                 cr = obs.conversion_rate
-        
+
         # Fallback to context
         if current_price is None and isinstance(context, dict):
             p_str = context.get("current_product_price")
@@ -105,15 +109,15 @@ class BaselineAgentV1(BaseAgent):
             desired_change = Decimal("-0.05")
         elif cr is not None and cr > 0.2:
             desired_change = Decimal("0.05")
-        elif cr is None: # fallback behavior
+        elif cr is None:  # fallback behavior
             # Just wiggle price
             desired_change = Decimal("-0.05")
         else:
-             # Force some action for testing if cr is neutral (0.1) but we want to see it run
-             # For now, stick to policy: no action if 0.05 <= cr <= 0.2
-             # But to ensure it does *something* in benchmark, maybe we should wiggle?
-             # Let's stick to original policy for now.
-             return None
+            # Force some action for testing if cr is neutral (0.1) but we want to see it run
+            # For now, stick to policy: no action if 0.05 <= cr <= 0.2
+            # But to ensure it does *something* in benchmark, maybe we should wiggle?
+            # Let's stick to original policy for now.
+            return None
 
         # Cap change by max bound
         max_bound = Decimal(str(self.config.max_price_change_pct)) / Decimal("100")
@@ -149,7 +153,7 @@ class BaselineAgentV1(BaseAgent):
             # Return dict compatible with PriceOptimizationScenario
             return {
                 "new_price": str(new_price.amount),
-                "reason": "baseline_v1 fallback decision"
+                "reason": "baseline_v1 fallback decision",
             }
 
     def get_config(self) -> Dict[str, Any]:

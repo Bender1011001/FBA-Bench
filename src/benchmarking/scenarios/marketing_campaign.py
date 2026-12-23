@@ -29,15 +29,16 @@ class MarketingCampaignScenario(BaseScenario):
         if isinstance(config, dict):
             # Wrap dict in object-like structure or ScenarioConfig if possible
             from types import SimpleNamespace
+
             if "parameters" not in config:
                 config["parameters"] = {}
             try:
                 config = ScenarioConfig(**config)
             except Exception:
-                 cfg = SimpleNamespace(**config)
-                 if not hasattr(cfg, "parameters"):
-                     cfg.parameters = {}
-                 config = cfg
+                cfg = SimpleNamespace(**config)
+                if not hasattr(cfg, "parameters"):
+                    cfg.parameters = {}
+                config = cfg
 
         super().__init__(config)
         self.campaign_budget: float = config.parameters.get("campaign_budget", 1000.0)

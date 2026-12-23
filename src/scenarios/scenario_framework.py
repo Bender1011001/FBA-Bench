@@ -72,7 +72,9 @@ class ScenarioValidator:
 
         duration = config_data.get("expected_duration")
         if not isinstance(duration, int) or duration <= 0:
-            print(f"Validation Error: Invalid expected_duration: {duration}. Must be positive integer.")
+            print(
+                f"Validation Error: Invalid expected_duration: {duration}. Must be positive integer."
+            )
             return False
 
         if not ScenarioValidator._validate_numerical_ranges(config_data):
@@ -94,16 +96,24 @@ class ScenarioGenerator:
     """Handles generation of dynamic content for scenarios."""
 
     @staticmethod
-    def generate_market_conditions(config_data: Dict[str, Any], scenario_type: str) -> Dict[str, Any]:
+    def generate_market_conditions(
+        config_data: Dict[str, Any], scenario_type: str
+    ) -> Dict[str, Any]:
         market_params = config_data.get("market_conditions", {}).copy()
 
         # Apply scenario-specific logic
         if scenario_type == "boom_and_bust":
-            market_params.update({"economic_cycle": "recession_recovery", "market_volatility": "high"})
+            market_params.update(
+                {"economic_cycle": "recession_recovery", "market_volatility": "high"}
+            )
         elif scenario_type == "hyper_competitive":
-            market_params.update({"competition_level": "intense", "market_saturation": "high"})
+            market_params.update(
+                {"competition_level": "intense", "market_saturation": "high"}
+            )
         else:
-            market_params.update({"economic_cycle": "stable", "competition_level": "moderate"})
+            market_params.update(
+                {"economic_cycle": "stable", "competition_level": "moderate"}
+            )
 
         return market_params
 
@@ -590,7 +600,7 @@ class ScenarioFramework:
         results = []
         outcomes = []
         status = "success"
-        
+
         steps = scenario.get("steps", [])
         for i, step in enumerate(steps):
             try:
@@ -601,20 +611,22 @@ class ScenarioFramework:
                     "step_index": i,
                     "name": step.get("name", f"Step {i}"),
                     "status": "completed",
-                    "timestamp": datetime.now(timezone.utc).isoformat()
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
                 results.append(step_result)
             except Exception as e:
                 status = "failed"
-                results.append({
-                    "step_index": i,
-                    "name": step.get("name", f"Step {i}"),
-                    "status": "error",
-                    "error": str(e),
-                    "timestamp": datetime.now(timezone.utc).isoformat()
-                })
+                results.append(
+                    {
+                        "step_index": i,
+                        "name": step.get("name", f"Step {i}"),
+                        "status": "error",
+                        "error": str(e),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
                 break
-        
+
         return {
             "status": status,
             "results": results,
@@ -1083,7 +1095,7 @@ class ScenarioFramework:
     def _generate_variant_attributes(self, variant_types: List[str]) -> Dict[str, Any]:
         """Generates attributes for product variants (deterministic)."""
         variant_attributes = {}
-        
+
         # Define all variant options
         variant_options = {
             "storage_size": ["64GB", "128GB", "256GB", "512GB", "1TB"],
@@ -1096,7 +1108,13 @@ class ScenarioFramework:
             "material": ["plastic", "metal", "wood", "glass", "fabric"],
             "flavor": ["vanilla", "chocolate", "strawberry", "mint", "caramel"],
             "packaging_size": ["small", "medium", "large", "family", "bulk"],
-            "dietary_category": ["regular", "low-fat", "sugar-free", "gluten-free", "vegan"],
+            "dietary_category": [
+                "regular",
+                "low-fat",
+                "sugar-free",
+                "gluten-free",
+                "vegan",
+            ],
         }
 
         for idx, variant_type in enumerate(variant_types):
@@ -1198,7 +1216,7 @@ class ScenarioFramework:
     def _calculate_event_timing(self, event: Dict[str, Any], timeline: int) -> int:
         """Calculates the optimal timing for an event within the timeline (deterministic)."""
         safe_timeline = max(1, timeline)
-        
+
         # If event already has a timing preference, use it
         if "timing_preference" in event:
             preference = event["timing_preference"]
@@ -1209,12 +1227,16 @@ class ScenarioFramework:
                     return safe_timeline // 6
             elif preference == "middle":
                 if _scenario_rng:
-                    return _scenario_rng.randint(max(1, safe_timeline // 3), max(2, 2 * safe_timeline // 3))
+                    return _scenario_rng.randint(
+                        max(1, safe_timeline // 3), max(2, 2 * safe_timeline // 3)
+                    )
                 else:
                     return safe_timeline // 2
             elif preference == "late":
                 if _scenario_rng:
-                    return _scenario_rng.randint(max(1, 2 * safe_timeline // 3), safe_timeline)
+                    return _scenario_rng.randint(
+                        max(1, 2 * safe_timeline // 3), safe_timeline
+                    )
                 else:
                     return 5 * safe_timeline // 6
 
@@ -1248,7 +1270,7 @@ class ScenarioFramework:
         types = template["types"]
         impact_levels = template["impact_levels"]
         duration_min, duration_max = template["duration_range"]
-        
+
         # Select event type and impact level with deterministic RNG
         if _scenario_rng:
             event_subtype = _scenario_rng.choice(types)

@@ -10,7 +10,10 @@ and a registry for scenario implementations.
 from ..agents.base import BaseAgent
 from ..core.results import AgentRunResult, MetricResult
 from .base import BaseScenario, ScenarioConfig
-from .demand_forecasting import DemandForecastingScenario, DemandForecastingScenarioConfig
+from .demand_forecasting import (
+    DemandForecastingScenario,
+    DemandForecastingScenarioConfig,
+)
 from .marketing_campaign import MarketingCampaignScenario
 from .price_optimization import PriceOptimizationScenario
 

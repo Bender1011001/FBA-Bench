@@ -148,8 +148,8 @@ temp/
 audit_trails/
 version_manifests/
 ssl/
-agents/
-scenarios/
+/agents/
+/scenarios/
 
 # Deploy tenant configs (generated)
 deploy/tenants/

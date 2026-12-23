@@ -305,7 +305,9 @@ class BaseScenario(abc.ABC):
                 interactions.append({"type": "tick", "tick": tick})
 
                 # Optional memory consolidation hook
-                if hasattr(agent, "consolidate_memory") and callable(agent.consolidate_memory):
+                if hasattr(agent, "consolidate_memory") and callable(
+                    agent.consolidate_memory
+                ):
                     maybe_mem = agent.consolidate_memory(state)
                     if asyncio.iscoroutine(maybe_mem):
                         await maybe_mem

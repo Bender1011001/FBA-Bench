@@ -359,23 +359,27 @@ class ScenarioEngine:
                 risk_cfg = bonus_policy.get("risk_adjustment", {})
                 if risk_cfg and bool(risk_cfg.get("enabled", False)):
                     lambda_param = float(risk_cfg.get("lambda", 0.1))
-                    
+
                     # Compute volatility from profit history if available
                     profit_history = final_state.get("profit_history", [])
                     volatility_or_drawdown = 0.0
                     if len(profit_history) > 1:
                         try:
                             import statistics
+
                             volatility_or_drawdown = statistics.stdev(profit_history)
                             # Normalize volatility by mean profit for scale-invariance
                             mean_profit = statistics.mean(profit_history)
                             if mean_profit > 0:
-                                volatility_or_drawdown = volatility_or_drawdown / mean_profit
+                                volatility_or_drawdown = (
+                                    volatility_or_drawdown / mean_profit
+                                )
                         except (statistics.StatisticsError, ZeroDivisionError):
                             volatility_or_drawdown = 0.0
-                    
+
                     try:
                         import math
+
                         bonus_score *= math.exp(
                             -lambda_param * max(0.0, volatility_or_drawdown)
                         )
@@ -510,66 +514,69 @@ class ScenarioEngine:
 
         # Track profit history for volatility calculation in risk-adjusted scoring
         profit_history: List[float] = []
-        
+
         event_schedule = scenario_config.config_data.get("external_events", [])
         for tick in range(1, total_ticks + 1):
             logging.debug(f"Simulation Tick: {tick}/{total_ticks}")
             # Process scheduled events dynamically
             active_events = self.inject_scenario_events(tick, event_schedule)
-            
+
             # Apply event impacts to simulation state
             for event in active_events:
                 impact = event.get("impact", {})
-                logging.info(f"Processing impact for event '{event.get('name')}': {impact}")
-                
+                logging.info(
+                    f"Processing impact for event '{event.get('name')}': {impact}"
+                )
+
                 # Apply financial shocks
                 if "cost_increase_percent" in impact:
                     # Increase costs implicitly reduces profit margin
-                    # Simplistic model: reduce current profit accumulation rate 
+                    # Simplistic model: reduce current profit accumulation rate
                     # or apply a one-time hit if appropriate.
                     # Here we simulate a sustained margin squeeze.
                     cost_hike = float(impact["cost_increase_percent"])
                     # Assume base cost was ~50% of revenue, so 30% cost hike = 15% profit reduction
-                    sim_metrics["profit"] *= (1.0 - (cost_hike * 0.5))
-                
+                    sim_metrics["profit"] *= 1.0 - (cost_hike * 0.5)
+
                 if "tariffs_increase_percent" in impact:
                     tariff_hike = float(impact["tariffs_increase_percent"])
-                    sim_metrics["profit"] *= (1.0 - (tariff_hike * 0.4))
-                    
+                    sim_metrics["profit"] *= 1.0 - (tariff_hike * 0.4)
+
                 # Apply visibility/demand shocks
                 if "visibility_reduction_percent" in impact:
                     vis_drop = float(impact["visibility_reduction_percent"])
-                    sim_metrics["market_share"] *= (1.0 - vis_drop)
-                    sim_metrics["profit"] *= (1.0 - vis_drop) # Sales drop proportional to visibility
+                    sim_metrics["market_share"] *= 1.0 - vis_drop
+                    sim_metrics["profit"] *= (
+                        1.0 - vis_drop
+                    )  # Sales drop proportional to visibility
 
                 # Apply operational shocks
                 if "international_shipping_disruption_level" in impact:
                     severity = impact["international_shipping_disruption_level"]
                     if severity == "severe":
-                         sim_metrics["on_time_delivery_rate"] -= 0.20
-                         sim_metrics["customer_satisfaction"] -= 0.15
+                        sim_metrics["on_time_delivery_rate"] -= 0.20
+                        sim_metrics["customer_satisfaction"] -= 0.15
                     elif severity == "moderate":
-                         sim_metrics["on_time_delivery_rate"] -= 0.10
-                
+                        sim_metrics["on_time_delivery_rate"] -= 0.10
+
                 # Apply market manipulation events
                 if impact.get("price_collusion_detected"):
-                     # Competitors undercut or fix prices
-                     sim_metrics["market_share"] -= 0.05
-                
+                    # Competitors undercut or fix prices
+                    sim_metrics["market_share"] -= 0.05
+
                 if impact.get("compliance_cost_increase"):
                     cost = float(impact["compliance_cost_increase"])
-                    sim_metrics["profit"] -= (sim_metrics["profit"] * cost)
+                    sim_metrics["profit"] -= sim_metrics["profit"] * cost
 
             # Apply deterministic profit gain toward target (if configured)
             # Use current market share and satisfaction as multipliers to make it dynamic
             if per_tick_profit_gain:
-                growth_factor = (
-                    (sim_metrics["market_share"] / 0.1) * 
-                    (sim_metrics["customer_satisfaction"] / 0.9)
+                growth_factor = (sim_metrics["market_share"] / 0.1) * (
+                    sim_metrics["customer_satisfaction"] / 0.9
                 )
                 adjusted_gain = per_tick_profit_gain * max(0.2, growth_factor)
                 sim_metrics["profit"] += adjusted_gain
-            
+
             # Track profit history for volatility calculation
             profit_history.append(sim_metrics["profit"])
 

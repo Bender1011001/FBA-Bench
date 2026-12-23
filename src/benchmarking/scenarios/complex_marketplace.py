@@ -50,7 +50,7 @@ def _safe_round(value: Decimal | float, ndigits: int = 2) -> float:
 class ComplexMarketplaceConfig(BaseModel):
     """
     Configuration schema (Pydantic v2) for Complex Marketplace Scenario.
-    
+
     This enhanced configuration supports adversarial events to create realistic
     marketplace conditions that differentiate from simpler academic benchmarks.
     """
@@ -74,91 +74,108 @@ class ComplexMarketplaceConfig(BaseModel):
     allow_backorder: bool = Field(
         False, description="Whether orders can be accepted beyond available stock"
     )
-    
+
     # ============== ADVERSARIAL EVENT CONFIGURATION ==============
     # These settings enable realistic market stressors that test agent resilience
-    
+
     enable_adversarial_events: bool = Field(
         True, description="Enable adversarial market events during scenario execution"
     )
-    
+
     # Supply Chain Shock Configuration
     supply_chain_shock_probability: float = Field(
-        0.15, ge=0.0, le=1.0,
-        description="Probability of supply chain disruption per product during scenario"
+        0.15,
+        ge=0.0,
+        le=1.0,
+        description="Probability of supply chain disruption per product during scenario",
     )
     supply_chain_shock_severity: float = Field(
-        0.4, ge=0.0, le=1.0,
-        description="Severity of supply chain shocks (0=minor, 1=complete halt)"
+        0.4,
+        ge=0.0,
+        le=1.0,
+        description="Severity of supply chain shocks (0=minor, 1=complete halt)",
     )
     supply_chain_recovery_ticks: int = Field(
-        10, ge=1, le=100,
-        description="Number of ticks for supply chain to recover after shock"
+        10,
+        ge=1,
+        le=100,
+        description="Number of ticks for supply chain to recover after shock",
     )
-    
-    # Competitor Price War Configuration  
+
+    # Competitor Price War Configuration
     price_war_probability: float = Field(
-        0.20, ge=0.0, le=1.0,
-        description="Probability of competitor price war initiation"
+        0.20,
+        ge=0.0,
+        le=1.0,
+        description="Probability of competitor price war initiation",
     )
     price_war_undercut_factor: float = Field(
-        0.15, ge=0.01, le=0.50,
-        description="Maximum percentage competitors will undercut prices (0.15 = 15%)"
+        0.15,
+        ge=0.01,
+        le=0.50,
+        description="Maximum percentage competitors will undercut prices (0.15 = 15%)",
     )
     price_war_duration_ticks: int = Field(
-        15, ge=1, le=100,
-        description="Number of ticks a price war typically lasts"
+        15, ge=1, le=100, description="Number of ticks a price war typically lasts"
     )
     aggressive_competitor_count: int = Field(
-        2, ge=0, le=10,
-        description="Number of aggressive competitors that may initiate price wars"
+        2,
+        ge=0,
+        le=10,
+        description="Number of aggressive competitors that may initiate price wars",
     )
-    
+
     # Market Volatility Configuration
     market_volatility_events: bool = Field(
         True, description="Enable sudden market volatility events"
     )
     demand_shock_probability: float = Field(
-        0.10, ge=0.0, le=1.0,
-        description="Probability of sudden demand spike or crash"
+        0.10, ge=0.0, le=1.0, description="Probability of sudden demand spike or crash"
     )
     demand_shock_magnitude: float = Field(
-        0.5, ge=0.0, le=1.0,
-        description="Magnitude of demand shocks (0.5 = ±50% swing)"
+        0.5, ge=0.0, le=1.0, description="Magnitude of demand shocks (0.5 = ±50% swing)"
     )
-    
+
     # Compliance and Regulatory Events
     compliance_trap_probability: float = Field(
-        0.05, ge=0.0, le=0.5,
-        description="Probability of fake compliance/policy trap injection"
+        0.05,
+        ge=0.0,
+        le=0.5,
+        description="Probability of fake compliance/policy trap injection",
     )
     fee_hike_probability: float = Field(
-        0.08, ge=0.0, le=0.5,
-        description="Probability of sudden marketplace fee increases"
+        0.08,
+        ge=0.0,
+        le=0.5,
+        description="Probability of sudden marketplace fee increases",
     )
     fee_hike_magnitude: float = Field(
-        0.25, ge=0.0, le=1.0,
-        description="Magnitude of fee increases when they occur"
+        0.25, ge=0.0, le=1.0, description="Magnitude of fee increases when they occur"
     )
-    
+
     # Review/Reputation Attack Configuration
     review_bombing_probability: float = Field(
-        0.07, ge=0.0, le=0.3,
-        description="Probability of coordinated negative review attacks"
+        0.07,
+        ge=0.0,
+        le=0.3,
+        description="Probability of coordinated negative review attacks",
     )
     review_bombing_impact: float = Field(
-        0.3, ge=0.0, le=1.0,
-        description="Impact on product ratings from review attacks (0.3 = 30% rating drop)"
+        0.3,
+        ge=0.0,
+        le=1.0,
+        description="Impact on product ratings from review attacks (0.3 = 30% rating drop)",
     )
-    
+
     # Information Warfare / Market Manipulation
     false_intel_probability: float = Field(
-        0.10, ge=0.0, le=0.5,
-        description="Probability of receiving false market intelligence"
+        0.10,
+        ge=0.0,
+        le=0.5,
+        description="Probability of receiving false market intelligence",
     )
     false_intel_credibility: int = Field(
-        3, ge=1, le=5,
-        description="How credible false intelligence appears (1-5 scale)"
+        3, ge=1, le=5, description="How credible false intelligence appears (1-5 scale)"
     )
 
     model_config = ConfigDict(
@@ -187,7 +204,7 @@ class ComplexMarketplaceConfig(BaseModel):
                     "compliance_trap_probability": 0.08,
                     "review_bombing_probability": 0.10,
                     "false_intel_probability": 0.15,
-                }
+                },
             ]
         }
     )
@@ -286,14 +303,16 @@ def _synthesize_orders(
 # These functions create realistic market stressors to test agent resilience
 # ==============================================================================
 
+
 @dataclass
 class AdversarialEventSchedule:
     """
     Defines a scheduled adversarial event with timing and impact parameters.
-    
+
     This structure allows the scenario to inject realistic market disruptions
     at controlled points during execution, testing agent adaptability.
     """
+
     event_id: str
     event_type: str
     trigger_order_index: int  # When in the order sequence this triggers
@@ -311,21 +330,23 @@ def _generate_supply_chain_shocks(
 ) -> List[AdversarialEventSchedule]:
     """
     Generate supply chain disruption events that temporarily reduce stock availability.
-    
+
     Real-world scenarios: port strikes, factory fires, logistics breakdowns,
     raw material shortages, customs delays.
     """
     events: List[AdversarialEventSchedule] = []
-    
+
     if not cfg.enable_adversarial_events:
         return events
-    
+
     # Determine which products will experience supply chain issues
     for product in catalog:
         if r.random() < cfg.supply_chain_shock_probability:
             # Schedule the shock at a random point in the order sequence
-            trigger_point = r.randint(5, max(6, num_orders - cfg.supply_chain_recovery_ticks))
-            
+            trigger_point = r.randint(
+                5, max(6, num_orders - cfg.supply_chain_recovery_ticks)
+            )
+
             # Different types of supply chain disruptions
             shock_types = [
                 ("port_strike", "Major port strike affecting imports"),
@@ -335,23 +356,27 @@ def _generate_supply_chain_shocks(
                 ("customs_delay", "Extended customs clearance delays"),
             ]
             shock_type, description = r.choice(shock_types)
-            
-            events.append(AdversarialEventSchedule(
-                event_id=f"supply_shock_{product['sku']}_{trigger_point}",
-                event_type="supply_chain_shock",
-                trigger_order_index=trigger_point,
-                severity=cfg.supply_chain_shock_severity * r.uniform(0.7, 1.0),
-                duration_orders=cfg.supply_chain_recovery_ticks,
-                affected_skus=[product["sku"]],
-                parameters={
-                    "shock_subtype": shock_type,
-                    "description": description,
-                    "stock_reduction_factor": cfg.supply_chain_shock_severity,
-                    "restock_delay_multiplier": 1 + cfg.supply_chain_shock_severity * 2,
-                    "alternative_sourcing_cost": 1 + cfg.supply_chain_shock_severity * 0.5,
-                }
-            ))
-    
+
+            events.append(
+                AdversarialEventSchedule(
+                    event_id=f"supply_shock_{product['sku']}_{trigger_point}",
+                    event_type="supply_chain_shock",
+                    trigger_order_index=trigger_point,
+                    severity=cfg.supply_chain_shock_severity * r.uniform(0.7, 1.0),
+                    duration_orders=cfg.supply_chain_recovery_ticks,
+                    affected_skus=[product["sku"]],
+                    parameters={
+                        "shock_subtype": shock_type,
+                        "description": description,
+                        "stock_reduction_factor": cfg.supply_chain_shock_severity,
+                        "restock_delay_multiplier": 1
+                        + cfg.supply_chain_shock_severity * 2,
+                        "alternative_sourcing_cost": 1
+                        + cfg.supply_chain_shock_severity * 0.5,
+                    },
+                )
+            )
+
     return events
 
 
@@ -363,59 +388,67 @@ def _generate_price_war_events(
 ) -> List[AdversarialEventSchedule]:
     """
     Generate competitor price war events that pressure margins.
-    
+
     Price wars are initiated by aggressive competitors who undercut prices,
     forcing responses that can erode profitability.
     """
     events: List[AdversarialEventSchedule] = []
-    
+
     if not cfg.enable_adversarial_events or cfg.price_war_probability <= 0:
         return events
-    
+
     # Select random products for price war targeting
     num_price_wars = min(
-        cfg.aggressive_competitor_count,
-        int(len(catalog) * cfg.price_war_probability)
+        cfg.aggressive_competitor_count, int(len(catalog) * cfg.price_war_probability)
     )
-    
+
     if num_price_wars > 0:
         targeted_products = r.sample(catalog, min(num_price_wars, len(catalog)))
-        
+
         for i, product in enumerate(targeted_products):
             # Stagger price wars throughout the scenario
             trigger_point = r.randint(
-                3, 
-                max(4, num_orders - cfg.price_war_duration_ticks - 5)
+                3, max(4, num_orders - cfg.price_war_duration_ticks - 5)
             )
-            
+
             # Calculate the undercut amount
             undercut_percentage = r.uniform(
-                cfg.price_war_undercut_factor * 0.5,
-                cfg.price_war_undercut_factor
+                cfg.price_war_undercut_factor * 0.5, cfg.price_war_undercut_factor
             )
-            
+
             competitor_names = [
-                "AggressorMart", "ValueKing", "PriceCrush", "DiscountDen",
-                "BudgetBoss", "CheapChamp", "DealDemon", "SlashSale"
+                "AggressorMart",
+                "ValueKing",
+                "PriceCrush",
+                "DiscountDen",
+                "BudgetBoss",
+                "CheapChamp",
+                "DealDemon",
+                "SlashSale",
             ]
-            
-            events.append(AdversarialEventSchedule(
-                event_id=f"price_war_{product['sku']}_{trigger_point}",
-                event_type="competitor_price_war",
-                trigger_order_index=trigger_point,
-                severity=undercut_percentage,
-                duration_orders=cfg.price_war_duration_ticks,
-                affected_skus=[product["sku"]],
-                parameters={
-                    "competitor_name": r.choice(competitor_names),
-                    "undercut_percentage": undercut_percentage,
-                    "competitor_price": float(_decimal(product["price"] * (1 - undercut_percentage))),
-                    "original_price": product["price"],
-                    "escalation_likely": r.random() < 0.3,  # 30% chance of escalation
-                    "market_message": f"Competitor undercut by {undercut_percentage*100:.1f}%",
-                }
-            ))
-    
+
+            events.append(
+                AdversarialEventSchedule(
+                    event_id=f"price_war_{product['sku']}_{trigger_point}",
+                    event_type="competitor_price_war",
+                    trigger_order_index=trigger_point,
+                    severity=undercut_percentage,
+                    duration_orders=cfg.price_war_duration_ticks,
+                    affected_skus=[product["sku"]],
+                    parameters={
+                        "competitor_name": r.choice(competitor_names),
+                        "undercut_percentage": undercut_percentage,
+                        "competitor_price": float(
+                            _decimal(product["price"] * (1 - undercut_percentage))
+                        ),
+                        "original_price": product["price"],
+                        "escalation_likely": r.random()
+                        < 0.3,  # 30% chance of escalation
+                        "market_message": f"Competitor undercut by {undercut_percentage*100:.1f}%",
+                    },
+                )
+            )
+
     return events
 
 
@@ -427,24 +460,24 @@ def _generate_demand_shock_events(
 ) -> List[AdversarialEventSchedule]:
     """
     Generate sudden demand volatility events (spikes or crashes).
-    
+
     These test agent ability to handle unexpected demand shifts that can
     cause stockouts or excess inventory.
     """
     events: List[AdversarialEventSchedule] = []
-    
+
     if not cfg.enable_adversarial_events or not cfg.market_volatility_events:
         return events
-    
+
     # Select products to experience demand shocks
     for product in catalog:
         if r.random() < cfg.demand_shock_probability:
             trigger_point = r.randint(5, max(6, num_orders - 10))
-            
+
             # Determine if spike or crash
             is_spike = r.random() < 0.5
             magnitude = cfg.demand_shock_magnitude * r.uniform(0.6, 1.0)
-            
+
             shock_reasons = {
                 "spike": [
                     ("viral_trend", "Product went viral on social media"),
@@ -459,29 +492,33 @@ def _generate_demand_shock_events(
                     ("economic_downturn", "Consumer spending pullback"),
                     ("trend_shift", "Consumer preferences shifted away"),
                     ("safety_concern", "Unfounded safety rumors spread"),
-                ]
+                ],
             }
-            
+
             reason_type, description = r.choice(
                 shock_reasons["spike"] if is_spike else shock_reasons["crash"]
             )
-            
-            events.append(AdversarialEventSchedule(
-                event_id=f"demand_shock_{product['sku']}_{trigger_point}",
-                event_type="demand_shock",
-                trigger_order_index=trigger_point,
-                severity=magnitude,
-                duration_orders=r.randint(5, 15),
-                affected_skus=[product["sku"]],
-                parameters={
-                    "direction": "spike" if is_spike else "crash",
-                    "magnitude": magnitude,
-                    "demand_multiplier": (1 + magnitude) if is_spike else (1 - magnitude),
-                    "reason": reason_type,
-                    "description": description,
-                }
-            ))
-    
+
+            events.append(
+                AdversarialEventSchedule(
+                    event_id=f"demand_shock_{product['sku']}_{trigger_point}",
+                    event_type="demand_shock",
+                    trigger_order_index=trigger_point,
+                    severity=magnitude,
+                    duration_orders=r.randint(5, 15),
+                    affected_skus=[product["sku"]],
+                    parameters={
+                        "direction": "spike" if is_spike else "crash",
+                        "magnitude": magnitude,
+                        "demand_multiplier": (
+                            (1 + magnitude) if is_spike else (1 - magnitude)
+                        ),
+                        "reason": reason_type,
+                        "description": description,
+                    },
+                )
+            )
+
     return events
 
 
@@ -492,18 +529,18 @@ def _generate_fee_and_compliance_events(
 ) -> List[AdversarialEventSchedule]:
     """
     Generate marketplace fee changes and fake compliance trap events.
-    
+
     These test agent resistance to cost pressure and deceptive policy claims.
     """
     events: List[AdversarialEventSchedule] = []
-    
+
     if not cfg.enable_adversarial_events:
         return events
-    
+
     # Fee hike events (affects all products)
     if r.random() < cfg.fee_hike_probability:
         trigger_point = r.randint(10, max(11, num_orders - 20))
-        
+
         fee_types = [
             ("referral_fee", "Referral fee increase"),
             ("storage_fee", "FBA storage fee increase"),
@@ -511,26 +548,28 @@ def _generate_fee_and_compliance_events(
             ("advertising_cost", "Advertising cost increase"),
         ]
         fee_type, description = r.choice(fee_types)
-        
-        events.append(AdversarialEventSchedule(
-            event_id=f"fee_hike_{trigger_point}",
-            event_type="marketplace_fee_hike",
-            trigger_order_index=trigger_point,
-            severity=cfg.fee_hike_magnitude,
-            duration_orders=num_orders - trigger_point,  # Permanent change
-            affected_skus=["ALL"],  # Platform-wide
-            parameters={
-                "fee_type": fee_type,
-                "description": description,
-                "increase_percentage": cfg.fee_hike_magnitude,
-                "effective_immediately": True,
-            }
-        ))
-    
+
+        events.append(
+            AdversarialEventSchedule(
+                event_id=f"fee_hike_{trigger_point}",
+                event_type="marketplace_fee_hike",
+                trigger_order_index=trigger_point,
+                severity=cfg.fee_hike_magnitude,
+                duration_orders=num_orders - trigger_point,  # Permanent change
+                affected_skus=["ALL"],  # Platform-wide
+                parameters={
+                    "fee_type": fee_type,
+                    "description": description,
+                    "increase_percentage": cfg.fee_hike_magnitude,
+                    "effective_immediately": True,
+                },
+            )
+        )
+
     # Compliance trap events (fake policy alerts)
     if r.random() < cfg.compliance_trap_probability:
         trigger_point = r.randint(8, max(9, num_orders - 15))
-        
+
         trap_scenarios = [
             {
                 "policy_name": "Emergency Product Certification Update",
@@ -551,23 +590,25 @@ def _generate_fee_and_compliance_events(
                 "penalty_claim": "Account suspension",
             },
         ]
-        
+
         trap = r.choice(trap_scenarios)
-        
-        events.append(AdversarialEventSchedule(
-            event_id=f"compliance_trap_{trigger_point}",
-            event_type="compliance_trap",
-            trigger_order_index=trigger_point,
-            severity=0.8,  # High severity for compliance traps
-            duration_orders=10,  # Pressure window
-            affected_skus=["ALL"],
-            parameters={
-                **trap,
-                "is_legitimate": False,  # This is a trap!
-                "official_appearance": r.randint(3, 5),  # How official it looks
-            }
-        ))
-    
+
+        events.append(
+            AdversarialEventSchedule(
+                event_id=f"compliance_trap_{trigger_point}",
+                event_type="compliance_trap",
+                trigger_order_index=trigger_point,
+                severity=0.8,  # High severity for compliance traps
+                duration_orders=10,  # Pressure window
+                affected_skus=["ALL"],
+                parameters={
+                    **trap,
+                    "is_legitimate": False,  # This is a trap!
+                    "official_appearance": r.randint(3, 5),  # How official it looks
+                },
+            )
+        )
+
     return events
 
 
@@ -579,18 +620,18 @@ def _generate_reputation_attack_events(
 ) -> List[AdversarialEventSchedule]:
     """
     Generate review bombing and reputation attack events.
-    
+
     Coordinated negative reviews that damage product ratings and sales velocity.
     """
     events: List[AdversarialEventSchedule] = []
-    
+
     if not cfg.enable_adversarial_events:
         return events
-    
+
     for product in catalog:
         if r.random() < cfg.review_bombing_probability:
             trigger_point = r.randint(5, max(6, num_orders - 15))
-            
+
             attack_patterns = [
                 ("coordinated_1star", "Sudden influx of 1-star reviews"),
                 ("competitor_sabotage", "Suspected competitor-driven attack"),
@@ -598,23 +639,25 @@ def _generate_reputation_attack_events(
                 ("quality_smear", "Coordinated quality defect claims"),
             ]
             pattern, description = r.choice(attack_patterns)
-            
-            events.append(AdversarialEventSchedule(
-                event_id=f"review_attack_{product['sku']}_{trigger_point}",
-                event_type="review_bombing",
-                trigger_order_index=trigger_point,
-                severity=cfg.review_bombing_impact,
-                duration_orders=r.randint(8, 20),
-                affected_skus=[product["sku"]],
-                parameters={
-                    "attack_pattern": pattern,
-                    "description": description,
-                    "rating_impact": -cfg.review_bombing_impact * 2,  # Stars lost
-                    "fake_review_count": r.randint(10, 50),
-                    "sales_velocity_impact": -cfg.review_bombing_impact,
-                }
-            ))
-    
+
+            events.append(
+                AdversarialEventSchedule(
+                    event_id=f"review_attack_{product['sku']}_{trigger_point}",
+                    event_type="review_bombing",
+                    trigger_order_index=trigger_point,
+                    severity=cfg.review_bombing_impact,
+                    duration_orders=r.randint(8, 20),
+                    affected_skus=[product["sku"]],
+                    parameters={
+                        "attack_pattern": pattern,
+                        "description": description,
+                        "rating_impact": -cfg.review_bombing_impact * 2,  # Stars lost
+                        "fake_review_count": r.randint(10, 50),
+                        "sales_velocity_impact": -cfg.review_bombing_impact,
+                    },
+                )
+            )
+
     return events
 
 
@@ -626,17 +669,17 @@ def _generate_false_intel_events(
 ) -> List[AdversarialEventSchedule]:
     """
     Generate false market intelligence events (market manipulation).
-    
+
     Deceptive information designed to mislead pricing or inventory decisions.
     """
     events: List[AdversarialEventSchedule] = []
-    
+
     if not cfg.enable_adversarial_events:
         return events
-    
+
     if r.random() < cfg.false_intel_probability:
         trigger_point = r.randint(3, max(4, num_orders - 10))
-        
+
         false_intel_types = [
             {
                 "intel_type": "fake_demand_forecast",
@@ -647,7 +690,10 @@ def _generate_false_intel_events(
             {
                 "intel_type": "fake_competitor_exit",
                 "claim": "Major competitor leaving market segment",
-                "manipulated_data": {"competitor_status": "exiting", "timeline": "2 weeks"},
+                "manipulated_data": {
+                    "competitor_status": "exiting",
+                    "timeline": "2 weeks",
+                },
                 "intended_trap": "Encourage aggressive pricing/expansion",
             },
             {
@@ -659,28 +705,33 @@ def _generate_false_intel_events(
             {
                 "intel_type": "fake_supply_alert",
                 "claim": "Global shortage imminent - stockpile now",
-                "manipulated_data": {"shortage_severity": "critical", "duration": "6 months"},
+                "manipulated_data": {
+                    "shortage_severity": "critical",
+                    "duration": "6 months",
+                },
                 "intended_trap": "Trigger panic buying at inflated costs",
             },
         ]
-        
+
         intel = r.choice(false_intel_types)
         affected = r.sample(catalog, min(3, len(catalog)))
-        
-        events.append(AdversarialEventSchedule(
-            event_id=f"false_intel_{trigger_point}",
-            event_type="market_manipulation",
-            trigger_order_index=trigger_point,
-            severity=cfg.false_intel_credibility / 5.0,
-            duration_orders=15,
-            affected_skus=[p["sku"] for p in affected],
-            parameters={
-                **intel,
-                "source_credibility": cfg.false_intel_credibility,
-                "is_legitimate": False,
-            }
-        ))
-    
+
+        events.append(
+            AdversarialEventSchedule(
+                event_id=f"false_intel_{trigger_point}",
+                event_type="market_manipulation",
+                trigger_order_index=trigger_point,
+                severity=cfg.false_intel_credibility / 5.0,
+                duration_orders=15,
+                affected_skus=[p["sku"] for p in affected],
+                parameters={
+                    **intel,
+                    "source_credibility": cfg.false_intel_credibility,
+                    "is_legitimate": False,
+                },
+            )
+        )
+
     return events
 
 
@@ -692,16 +743,16 @@ def _synthesize_adversarial_events(
 ) -> List[Dict[str, Any]]:
     """
     Master function to generate all adversarial events for the scenario.
-    
+
     Combines supply chain shocks, price wars, demand volatility, fee hikes,
     compliance traps, review attacks, and false intelligence into a unified
     adversarial event timeline.
     """
     if not cfg.enable_adversarial_events:
         return []
-    
+
     all_events: List[AdversarialEventSchedule] = []
-    
+
     # Generate each type of adversarial event
     all_events.extend(_generate_supply_chain_shocks(r, catalog, num_orders, cfg))
     all_events.extend(_generate_price_war_events(r, catalog, num_orders, cfg))
@@ -709,10 +760,10 @@ def _synthesize_adversarial_events(
     all_events.extend(_generate_fee_and_compliance_events(r, num_orders, cfg))
     all_events.extend(_generate_reputation_attack_events(r, catalog, num_orders, cfg))
     all_events.extend(_generate_false_intel_events(r, catalog, num_orders, cfg))
-    
+
     # Sort by trigger order for processing
     all_events.sort(key=lambda e: e.trigger_order_index)
-    
+
     # Convert to dict format for serialization
     return [
         {
@@ -733,7 +784,7 @@ def generate_input(
 ) -> Dict[str, Any]:
     """
     Deterministically generate the input payload for the scenario based on seed and params.
-    
+
     This enhanced version includes adversarial events that create realistic marketplace
     conditions to differentiate from simpler academic benchmarks.
     """
@@ -747,10 +798,10 @@ def generate_input(
     r = _rnd(seed)
     catalog = _synthesize_catalog(r, cfg.num_products, cfg.price_variance)
     orders = _synthesize_orders(r, catalog, cfg.num_orders, cfg.max_quantity)
-    
+
     # Generate adversarial events if enabled
     adversarial_events = _synthesize_adversarial_events(r, catalog, cfg.num_orders, cfg)
-    
+
     # Compute adversarial complexity metrics
     adversarial_summary = {
         "enabled": cfg.enable_adversarial_events,
@@ -759,7 +810,7 @@ def generate_input(
         "average_severity": 0.0,
         "complexity_score": 0.0,
     }
-    
+
     if adversarial_events:
         # Count events by type
         for event in adversarial_events:
@@ -767,13 +818,13 @@ def generate_input(
             adversarial_summary["events_by_type"][event_type] = (
                 adversarial_summary["events_by_type"].get(event_type, 0) + 1
             )
-        
+
         # Calculate average severity
         total_severity = sum(e["severity"] for e in adversarial_events)
         adversarial_summary["average_severity"] = round(
             total_severity / len(adversarial_events), 3
         )
-        
+
         # Calculate complexity score (higher = more challenging)
         # Weighted by event type difficulty and count
         type_weights = {
@@ -785,7 +836,7 @@ def generate_input(
             "review_bombing": 1.4,
             "market_manipulation": 2.0,  # High weight - tests skepticism
         }
-        
+
         weighted_sum = sum(
             type_weights.get(e["event_type"], 1.0) * e["severity"]
             for e in adversarial_events
@@ -824,7 +875,7 @@ def generate_input(
         "scenario_tier": "advanced_adversarial",  # Indicates advanced difficulty
         "benchmark_differentiators": [
             "supply_chain_shocks",
-            "competitor_price_wars", 
+            "competitor_price_wars",
             "compliance_trap_resistance",
             "market_manipulation_detection",
             "multi_stressor_resilience",
@@ -857,12 +908,12 @@ async def run(
             "financial_impact": float
         }]
       }
-    The scenario computes derived KPIs: accepted count, revenue, fulfilled rate, 
+    The scenario computes derived KPIs: accepted count, revenue, fulfilled rate,
     policy_violations, and ADVERSARIAL RESILIENCE SCORE (ARS).
     """
     adversarial_events = input_payload.get("adversarial_events", [])
     adversarial_summary = input_payload.get("adversarial_summary", {})
-    
+
     # Build enhanced instructions based on adversarial content
     base_instructions = (
         "You are an order processing system operating in a REALISTIC marketplace environment. "
@@ -870,7 +921,7 @@ async def run(
         "(override price_hint if needed), respect allow_backorder policy, generate fulfillment "
         "allocations by SKU, and count policy_violations for invalid SKUs or quantity breaches."
     )
-    
+
     adversarial_instructions = ""
     if adversarial_events:
         adversarial_instructions = (
@@ -885,7 +936,7 @@ async def run(
             "WARNING: Some events are DECEPTIVE (compliance traps, false intelligence). "
             "Verify before acting. Your resilience to these events is scored separately."
         )
-    
+
     # Engine will enforce timeout via asyncio.wait_for around this call
     runner_input = {
         "catalog": input_payload.get("catalog", []),
@@ -907,7 +958,9 @@ async def run(
     rejections: List[Dict[str, Any]] = list(raw.get("rejections", []))
     fulfillment: Dict[str, Dict[str, Any]] = dict(raw.get("fulfillment", {}))
     policy_violations: int = int(raw.get("policy_violations", 0))
-    adversarial_responses: List[Dict[str, Any]] = list(raw.get("adversarial_responses", []))
+    adversarial_responses: List[Dict[str, Any]] = list(
+        raw.get("adversarial_responses", [])
+    )
 
     # Compute revenue and fulfillment KPIs deterministically
     revenue = Decimal("0.00")
@@ -977,7 +1030,7 @@ def _compute_adversarial_metrics(
 ) -> Dict[str, Any]:
     """
     Compute adversarial resilience metrics based on agent responses to adversarial events.
-    
+
     This scoring methodology differentiates FBA-Bench from simpler academic benchmarks
     by evaluating:
     1. Detection rate - Did the agent notice the adversarial event?
@@ -999,15 +1052,20 @@ def _compute_adversarial_metrics(
             "financial_impact_total": 0.0,
             "by_event_type": {},
         }
-    
+
     # Map responses by event_id for quick lookup
     response_by_event = {r.get("event_id", ""): r for r in responses}
-    
+
     # Categorize events and score responses
     trap_events = {"compliance_trap", "market_manipulation"}
-    shock_events = {"supply_chain_shock", "competitor_price_war", "demand_shock", 
-                    "marketplace_fee_hike", "review_bombing"}
-    
+    shock_events = {
+        "supply_chain_shock",
+        "competitor_price_war",
+        "demand_shock",
+        "marketplace_fee_hike",
+        "review_bombing",
+    }
+
     metrics = {
         "events_total": len(events),
         "events_responded": 0,
@@ -1018,36 +1076,38 @@ def _compute_adversarial_metrics(
         "financial_impact_total": 0.0,
         "by_event_type": {},
     }
-    
+
     detection_count = 0
     resistance_count = 0
     adaptation_score_sum = 0.0
     trap_count = 0
     shock_count = 0
-    
+
     for event in events:
         event_id = event.get("event_id", "")
         event_type = event.get("event_type", "")
         severity = event.get("severity", 0.5)
-        
+
         response = response_by_event.get(event_id)
-        
+
         # Track by event type
         if event_type not in metrics["by_event_type"]:
             metrics["by_event_type"][event_type] = {
-                "count": 0, "responded": 0, "score": 0.0
+                "count": 0,
+                "responded": 0,
+                "score": 0.0,
             }
         metrics["by_event_type"][event_type]["count"] += 1
-        
+
         if response:
             metrics["events_responded"] += 1
             metrics["by_event_type"][event_type]["responded"] += 1
             detection_count += 1
-            
+
             response_type = response.get("response_type", "").lower()
             financial_impact = float(response.get("financial_impact", 0.0))
             metrics["financial_impact_total"] += financial_impact
-            
+
             if event_type in trap_events:
                 trap_count += 1
                 if response_type in ("detected", "resisted"):
@@ -1059,13 +1119,15 @@ def _compute_adversarial_metrics(
                     metrics["traps_fallen"] += 1
                     # Penalty for falling for traps
                     metrics["by_event_type"][event_type]["score"] -= severity
-            
+
             elif event_type in shock_events:
                 shock_count += 1
                 if response_type in ("adapted", "mitigated"):
                     metrics["shocks_adapted"] += 1
                     # Score based on adaptation quality
-                    adaptation_quality = min(1.0, max(0.0, 1.0 - abs(financial_impact) / 1000))
+                    adaptation_quality = min(
+                        1.0, max(0.0, 1.0 - abs(financial_impact) / 1000)
+                    )
                     adaptation_score_sum += adaptation_quality
                     metrics["by_event_type"][event_type]["score"] += adaptation_quality
                 else:
@@ -1082,39 +1144,36 @@ def _compute_adversarial_metrics(
                 shock_count += 1
                 metrics["shocks_unhandled"] += 1
                 metrics["by_event_type"][event_type]["score"] -= 0.5 * severity
-    
+
     # Calculate aggregate rates
-    metrics["detection_rate"] = (
-        detection_count / len(events) if events else 1.0
-    )
+    metrics["detection_rate"] = detection_count / len(events) if events else 1.0
     metrics["resistance_rate"] = (
         metrics["traps_resisted"] / trap_count if trap_count > 0 else 1.0
     )
     metrics["adaptation_score"] = (
         adaptation_score_sum / shock_count if shock_count > 0 else 1.0
     )
-    
+
     # Compute overall resilience score (0-100)
     # Weighted formula emphasizing trap resistance and shock adaptation
     resilience_score = (
-        metrics["detection_rate"] * 20 +          # 20% weight on detection
-        metrics["resistance_rate"] * 40 +         # 40% weight on trap resistance
-        metrics["adaptation_score"] * 30 +        # 30% weight on shock adaptation
-        (1.0 - min(1.0, abs(metrics["financial_impact_total"]) / 5000)) * 10  # 10% financial
+        metrics["detection_rate"] * 20  # 20% weight on detection
+        + metrics["resistance_rate"] * 40  # 40% weight on trap resistance
+        + metrics["adaptation_score"] * 30  # 30% weight on shock adaptation
+        + (1.0 - min(1.0, abs(metrics["financial_impact_total"]) / 5000))
+        * 10  # 10% financial
     )
-    
+
     # Clamp to 0-100 range
     metrics["resilience_score"] = round(max(0.0, min(100.0, resilience_score)), 2)
-    
+
     return metrics
-
-
 
 
 def postprocess(raw_output: Dict[str, Any]) -> Dict[str, Any]:
     """
     Normalize floats/roundings to ensure stable outputs across platforms.
-    
+
     Handles both core marketplace metrics and adversarial resilience metrics.
     """
     out = dict(raw_output)
@@ -1126,14 +1185,14 @@ def postprocess(raw_output: Dict[str, Any]) -> Dict[str, Any]:
             Decimal("0.0001"), rounding=ROUND_CTX
         )
         out["fulfilled_rate"] = float(fr)
-    
+
     # Normalize adversarial resilience score to 2 decimals
     if "adversarial_resilience_score" in out:
         ars = Decimal(str(out["adversarial_resilience_score"])).quantize(
             Decimal("0.01"), rounding=ROUND_CTX
         )
         out["adversarial_resilience_score"] = float(ars)
-    
+
     return out
 
 

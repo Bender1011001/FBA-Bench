@@ -143,10 +143,10 @@ class AdvancedAgent(BaseAgent):
             )
             self.budget_enforcer = budget_enforcer
             self.event_bus = event_bus
-        
+
         # Ensure base class is initialized
         super().__init__(self.agent_id, self.event_bus)
-        
+
         self.target_asin: str = params.get("target_asin", "B0DEFAULT")
 
         # Centralized model params
