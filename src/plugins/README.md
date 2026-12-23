@@ -9,7 +9,6 @@ The plugin system consists of four core components:
 - **[`PluginManager`](plugin_framework.py)**: Core plugin discovery, loading, and lifecycle management
 - **[`ScenarioPlugin`](scenario_plugins/base_scenario_plugin.py)**: Base class for custom scenario implementations
 - **[`AgentPlugin`](agent_plugins/base_agent_plugin.py)**: Base class for custom agent implementations
-- **[`ContributionManager`](../community/contribution_tools.py)**: Quality assurance and community management tools
 
 ## ✨ Key Features
 
@@ -415,20 +414,20 @@ class SecurePlugin(ScenarioPlugin):
 
 ## 📚 Related Documentation
 
-- **[Main README](../README.md)**: FBA-Bench project overview
-- **[Agent Runners](../agent_runners/README.md)**: Agent framework integration
-- **[Learning System](../learning/README.md)**: Agent learning capabilities
-- **[Configuration Guide](../docs/configuration/)**: System configuration
-- **[Development Guide](../docs/development/)**: Contributing guidelines
-- **[Examples](../examples/)**: Plugin examples and tutorials
+- **[Main README](../../README.md)**: FBA-Bench project overview
+- **[Agent Runners](../../docs/agent_runners.md)**: Agent framework integration
+- **[Learning System](../../docs/learning_systems.md)**: Agent learning capabilities
+- **[Configuration Guide](../../docs/configuration.md)**: System configuration
+- **[Development Guide](../../CONTRIBUTING.md)**: Contributing guidelines
+- **[Examples](examples/)**: Plugin examples and tutorials
 
-For detailed examples and implementation guides, see the [`examples/`](../examples/) directory.
+For detailed examples and implementation guides, see the [`examples/`](examples/) directory.
 
 ## 🤝 Contributing
 
 To contribute to the plugin system:
 
-1. Review the [Development Guide](../docs/development/)
+1. Review the [Development Guide](../../CONTRIBUTING.md)
 2. Follow the established code patterns and conventions
 3. Add comprehensive tests for new features
 4. Update documentation for any changes

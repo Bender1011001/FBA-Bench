@@ -55,7 +55,7 @@ class DoubleEntryLedgerService:
         self.events = EventsHandler(self.core, self.statements, self.config)
 
         # Initialize chart of accounts
-        self.core.initialize_chart_of_accounts()
+        self.core.setup_chart_of_accounts()
 
         logger.info("DoubleEntryLedgerService initialized with chart of accounts")
 
@@ -80,26 +80,27 @@ class DoubleEntryLedgerService:
     async def post_all_unposted_transactions(self) -> None:
         """Post all unposted transactions."""
         await self.core.post_all_unposted_transactions()
+        self.statements.invalidate_cache()
 
-    def get_account_balance(self, account_id: str) -> Money:
+    async def get_account_balance(self, account_id: str) -> Money:
         """Get the current balance of an account."""
-        return self.core.get_account_balance(account_id)
+        return await self.core.get_account_balance(account_id)
 
-    def get_all_account_balances(self) -> Dict[str, Money]:
+    async def get_all_account_balances(self) -> Dict[str, Money]:
         """Get balances for all accounts."""
-        return self.core.get_all_account_balances()
+        return await self.core.get_all_account_balances()
 
-    def trial_balance(self) -> Dict[str, Money]:
+    async def trial_balance(self) -> Dict[str, Money]:
         """Generate a trial balance of all accounts."""
-        return self.core.trial_balance()
+        return await self.core.trial_balance()
 
-    def is_trial_balance_balanced(self) -> bool:
+    async def is_trial_balance_balanced(self) -> bool:
         """Check if the trial balance is balanced (debits = credits)."""
-        return self.core.is_trial_balance_balanced()
+        return await self.core.is_trial_balance_balanced()
 
-    def get_trial_balance_difference(self) -> Money:
+    async def get_trial_balance_difference(self) -> Money:
         """Get the difference between total debits and credits."""
-        return self.core.get_trial_balance_difference()
+        return await self.core.get_trial_balance_difference()
 
     def generate_balance_sheet(self, force_refresh: bool = False) -> FinancialStatement:
         """Generate a balance sheet statement."""
@@ -118,27 +119,27 @@ class DoubleEntryLedgerService:
             force_refresh=force_refresh,
         )
 
-    def get_transaction_history(self, limit: int = 100) -> List[Transaction]:
+    async def get_transaction_history(self, limit: int = 100) -> List[Transaction]:
         """Get the transaction history, limited to the specified number of transactions."""
-        return self.core.get_transaction_history(limit=limit)
+        return await self.core.get_transaction_history(limit=limit)
 
-    def get_transactions_by_type(
+    async def get_transactions_by_type(
         self, transaction_type: TransactionType
     ) -> List[Transaction]:
         """Get all transactions of a specific type."""
-        return self.core.get_transactions_by_type(transaction_type)
+        return await self.core.get_transactions_by_type(transaction_type)
 
-    def get_transactions_by_account(self, account_id: str) -> List[Transaction]:
+    async def get_transactions_by_account(self, account_id: str) -> List[Transaction]:
         """Get all transactions that affect a specific account."""
-        return self.core.get_transactions_by_account(account_id)
+        return await self.core.get_transactions_by_account(account_id)
 
     def get_financial_position(self) -> Dict[str, Any]:
         """Get the current financial position for audit purposes."""
         return self.statements.get_financial_position()
 
-    def get_ledger_statistics(self) -> Dict[str, Any]:
+    async def get_ledger_statistics(self) -> Dict[str, Any]:
         """Get ledger service statistics."""
-        return self.core.get_ledger_statistics()
+        return await self.core.get_ledger_statistics()
 
     async def inject_equity(
         self, amount: Money, description: str = "Initial capital injection"
@@ -147,17 +148,19 @@ class DoubleEntryLedgerService:
         Post a balanced equity injection: DR cash, CR owner_equity.
         Returns the created transaction_id.
         """
-        return await self.core.inject_equity(amount, description)
+        tx_id = await self.core.inject_equity(amount, description)
+        self.statements.invalidate_cache()
+        return tx_id
 
     async def initialize_capital(self, amount: Money) -> str:
         """
         Convenience alias for inject_equity with standard description.
         """
-        return await self.core.initialize_capital(amount)
+        return await self.inject_equity(amount)
 
-    def get_cash_balance(self) -> Money:
+    async def get_cash_balance(self) -> Money:
         """Return current cash account balance."""
-        return self.core.get_cash_balance()
+        return await self.core.get_cash_balance()
 
     def verify_integrity(self, raise_on_failure: bool = True) -> bool:
         """Verify the fundamental accounting equation: Assets = Liabilities + Equity.

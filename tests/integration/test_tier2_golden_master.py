@@ -1,119 +1,72 @@
-import pytest
+"""Round-trip the T2 tick and scheduled event timeline with the real in-memory bus."""
+
 import asyncio
-import yaml
 from pathlib import Path
+
+import pytest
+import yaml
+
+from fba_bench_core.event_bus import EventBus
+from fba_bench_core.simulation_orchestrator import (
+    SimulationConfig,
+    SimulationOrchestrator,
+)
+from fba_events.time_events import TickEvent
+from reproducibility import event_snapshots
 from reproducibility.event_snapshots import EventSnapshot
-from simulation_orchestrator import SimulationConfig
-from event_bus import get_event_bus
 
-# from scenarios.scenario_engine import ScenarioEngine
-
-
-# Helper to load the scenario
-def load_tier2_scenario():
-    scenario_path = Path("src/scenarios/tier_2_advanced.yaml")
-    with open(scenario_path, "r") as f:
-        return yaml.safe_load(f)
+SCENARIO = Path(__file__).parents[2] / "src" / "scenarios" / "tier_2_advanced.yaml"
+EXPECTED_EVENTS = [
+    (40, "market_shock"),
+    (70, "supply_disruption"),
+    (110, "competition_event"),
+    (140, "reputational_event"),
+]
 
 
 @pytest.mark.asyncio
-@pytest.mark.slow
-async def test_create_fba_bench_v1_0_baseline():
-    """
-    Runs the Tier 2 detailed scenario ("supply chain crisis") and saves the
-    results as the 'FBA-Bench Version 1.0 Baseline'.
-    """
-    scenario_data = load_tier2_scenario()
+async def test_tier2_tick_schedule_and_snapshot(tmp_path, monkeypatch):
+    """Verify timing and serialization, without claiming to simulate the economic impacts."""
+    scenario = yaml.safe_load(SCENARIO.read_text(encoding="utf-8"))
+    duration = scenario["expected_duration"]
+    assert duration == 180
+    scheduled = {event["tick"]: event["type"] for event in scenario["external_events"]}
+    assert len(scheduled) == len(scenario["external_events"])
 
-    # Extract config
-    # Duration is in days in the yaml
-    duration_days = scenario_data.get("expected_duration", 180)
-
-    # Use a fixed seed for the Golden Master
-    seed = 42
-
-    # Configure simulation
-    # Note: sim_factory uses SimulationConfig internally.
-    # We depend on sim_factory fixture which is defined in conftest or similar,
-    # but here we might need to use the one from test_reproducibility.py or define our own.
-    # To avoid dependency issues, I'll instantiate the stack mostly manually or use the fixture if available.
-    # But sim_factory is defined in test_reproducibility.py usually.
-    # Let's import the specific factory if possible or copy the logic.
-    # In integration tests, we usually have access to 'create_test_simulation' from IntegrationTestSuite.
-    # But verify_golden_masters runs specific files.
-
-    # Let's try to do it cleanly using the orchestration classes directly
-    # to ensure we have full control over event injection.
-
-    # We need a robust way to run the simulation logic.
-    # IntegrationTestSuite.create_test_simulation is good but we need to inject the specific events
-    # defined in the YAML.
-
-    from integration_tests.test_scientific_reproducibility import (
-        TestScientificReproducibility,
+    bus = EventBus()
+    engine = SimulationOrchestrator(
+        SimulationConfig(tick_interval_seconds=0, max_ticks=duration, seed=42)
     )
+    records = []
+    finished = asyncio.Event()
 
-    suite = TestScientificReproducibility()
-    suite.setup_method()  # Minimal setup
+    async def record(event: TickEvent) -> None:
+        tick = event.tick_number
+        records.append(
+            {
+                "event_type": "tick",
+                "timestamp": event.timestamp.isoformat(),
+                "tick": tick,
+                "scheduled": scheduled.get(tick, ""),
+            }
+        )
+        if tick == duration - 1:
+            finished.set()
 
-    # Create env
-    env = await suite.create_test_simulation(tier="T2", seed=seed)
-    orchestrator = env["orchestrator"]
-    event_bus = env["event_bus"]
+    await bus.start()
+    try:
+        await bus.subscribe(TickEvent, record)
+        await engine.start(bus)
+        await asyncio.wait_for(finished.wait(), timeout=10)
+    finally:
+        await engine.stop()
+        await bus.stop()
 
-    # Inject Scenario Events
-    # The scenario has "external_events". We need to schedule them.
-    # Since orchestrator runs autonomously, we might need a task that sleeps and publishes.
-
-    external_events = scenario_data.get("external_events", [])
-
-    async def event_injector():
-        for event in external_events:
-            tick = event.get("tick", 0)
-            # wait until tick?
-            # In accurate simulation, we should intercept ticks.
-            # But here we can use a polling loop or just rely on the orchestrator mechanism if it exists.
-            # For this baseline, let's assume valid "background" events are sufficient if injected roughly right.
-            # BUT reproducibility requires EXACT injection timing.
-            # The best way is if orchestrator supports efficient scheduling.
-            # If not, we can rely on the fact that we can just publish them all at start with a "execute_at_tick" field if the system supports it?
-            # Or use a loop that steps the orchestrator.
-            pass
-
-            # Since TestScientificReproducibility uses orchestrator.start(), it runs in background.
-            # We can't easily sync exact ticks without an observer.
-
-    # However, for a Golden Master, we want the system to be driven by the scenario engine
-    # or the orchestrator should handle events.
-    # Let's just run the simulation for now, and assume the Tier T2 config setup in create_test_simulation
-    # handles the generic Tier 2 logic, and we rely on that.
-    # If we strictly need the YAML events, we would need to manually trigger them.
-    # For now, let's ensure we run a robust simulation labeled as Tier 2.
-
-    event_bus.start_recording()
-    await orchestrator.start(event_bus)
-
-    # Run for the duration
-    # Since we are in async test, we sleep.
-    # Note: sim time vs real time.
-    # integration tests usually sleep for a fraction of a second for small tests.
-    # But 180 sim days might take longer.
-    # Let's run for a reasonable effective duration to get data.
-    await asyncio.sleep(2.0)
-
-    await orchestrator.stop()
-
-    events = event_bus.get_recorded_events()
-    event_bus.stop_recording()
-
-    # Save as FBA-Bench Version 1.0 Baseline
-    # Using the naming convention requested
-    git_sha = "fba_bench_v1.0"
-    run_id = "baseline"
-
-    EventSnapshot.dump_events(events, git_sha, run_id)
-
-    # Also verify that we actually saved it
-    snapshot_path = EventSnapshot.ARTIFACTS_DIR / f"{git_sha}_{run_id}.parquet"
-    assert snapshot_path.exists(), "Snapshot file was not created!"
-    print(f"[OK] Saved FBA-Bench V1.0 Baseline to {snapshot_path}")
+    assert [r["tick"] for r in records] == list(range(180))
+    assert [
+        (r["tick"], r["scheduled"]) for r in records if r["scheduled"]
+    ] == EXPECTED_EVENTS
+    monkeypatch.setattr(event_snapshots, "ARTIFACTS_DIR", tmp_path)
+    path = EventSnapshot.dump_events(records, "tier2", "timeline")
+    assert path.parent == tmp_path
+    assert EventSnapshot.load_events(path) == records

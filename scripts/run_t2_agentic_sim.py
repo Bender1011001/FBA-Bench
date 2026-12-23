@@ -23,16 +23,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import yaml
-
-# Allow running this script without installing the package into the environment.
-_SRC = Path(__file__).resolve().parents[1] / "src"
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
-
-from llm_interface.llm_config import LLMConfig
-from llm_interface.openrouter_client import OpenRouterClient
-
 
 def utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -345,6 +335,13 @@ class MarketSim:
 
 class ModelAgent:
     def __init__(self, *, model_slug: str, settings: Dict[str, Any], max_wait_seconds: float = 0.0) -> None:
+        # Keep the market model usable for offline checks without a provider SDK.
+        source = str(Path(__file__).resolve().parents[1] / "src")
+        if source not in sys.path:
+            sys.path.insert(0, source)
+        from llm_interface.llm_config import LLMConfig
+        from llm_interface.openrouter_client import OpenRouterClient
+
         model_cfg = settings.get("model") or {}
         max_tokens = _maybe_int(model_cfg.get("max_tokens"))
         timeout_seconds = _maybe_float(model_cfg.get("timeout_seconds"))
@@ -492,6 +489,8 @@ def write_json(path: Path, payload: Dict[str, Any]) -> None:
 
 async def main_async() -> int:
     args = parse_args()
+    import yaml
+
     settings = yaml.safe_load(Path(args.settings).read_text(encoding="utf-8")) or {}
 
     if not os.getenv("OPENROUTER_API_KEY"):

@@ -229,10 +229,10 @@ Verify with `scripts/smoke/ws_smoke.py`.
 ```
 
 For full schemas, see OpenAPI spec or source routers:
-- [agents.py](src/fba_bench_api/api/routes/agents.py)
-- [experiments.py](src/fba_bench_api/api/routes/experiments.py)
-- [benchmarks.py](src/fba_bench_api/api/routes/benchmarks.py)
-- [simulation.py](src/fba_bench_api/api/routes/simulation.py)
+- [agents.py](../src/fba_bench_api/api/routes/agents.py)
+- [experiments.py](../src/fba_bench_api/api/routes/experiments.py)
+- [benchmarks.py](../src/fba_bench_api/api/routes/benchmarks.py)
+- [simulation.py](../src/fba_bench_api/api/routes/simulation.py)
 
 ## Best Practices
 
@@ -243,4 +243,4 @@ For full schemas, see OpenAPI spec or source routers:
 - **Security**: Enable auth in prod; validate inputs client-side.
 - **Testing**: Use Swagger or Postman collections (generate from OpenAPI).
 
-For user workflows: [docs/user-guide.md](user-guide.md). Report issues: GitHub.
+See the [project guide](../README.md) for local workflows and [development setup](../DEV_SETUP.md) for the API server.

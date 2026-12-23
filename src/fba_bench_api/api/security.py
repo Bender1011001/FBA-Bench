@@ -35,9 +35,7 @@ if not SECRET_KEY:
         raise RuntimeError("FATAL: SECRET_KEY must be set in production!")
     else:
         # Fallback for local dev only - still risky but better than silent random
-        logger.warning(
-            "Using unsafe default SECRET_KEY for development."
-        )
+        logger.warning("Using unsafe default SECRET_KEY for development.")
         SECRET_KEY = "dev-secret-change-me"
 
 ALGORITHM = os.environ.get("ALGORITHM", "HS256")

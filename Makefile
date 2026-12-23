@@ -1,15 +1,7 @@
 .PHONY: be-migrate be-test lint format-check format-fix type-check type-check-strict test-contracts test-all coverage ci-local pre-commit-install pre-commit-run sim-contract-check sim-matrix-dry-run
 
 # Use Poetry to run all Python tooling by default
-# Detect Poetry command (Windows-friendly)
-# Use the CLI entrypoint instead of `py -m poetry` because Poetry has no __main__.
-# Use the most robust way to invoke Poetry on Windows/Anaconda.
-ifeq ($(OS),Windows_NT)
-NULLDEV := NUL
-else
-NULLDEV := /dev/null
-endif
-POETRY := $(shell python -m poetry --version >$(NULLDEV) 2>&1 && echo python -m poetry || echo poetry)
+POETRY ?= poetry
 COV_FAIL_UNDER ?= 15
 
 
@@ -29,7 +21,7 @@ lint:
 	$(POETRY) run ruff check --ignore E501,E402,F811,F401,F841,F821,E722,E741,E721,E712 src tests
 
 format-check:
-	$(POETRY) run black --check src tests
+	$(POETRY) run black --check src tests scripts/price_anchor_check.py scripts/audit_t2_records.py infrastructure/distributed_event_bus.py
 
 format-fix:
 	$(POETRY) run black src tests
@@ -51,7 +43,7 @@ test-unit:
 		tests/unit/test_learning.py
 
 test-integration:
-	$(POETRY) run pytest -m integration -v --cov=src --cov-report=xml --cov-report=term-missing
+	$(POETRY) run python -m pytest tests/integration -v
 
 test-contracts:
 	$(POETRY) run pytest -q tests/contracts
@@ -63,9 +55,9 @@ test-performance:
 	$(POETRY) run pytest -m performance --cov=src --cov-report=xml --cov-report=term-missing
 
 test-all:
-	$(POETRY) run pytest -m "not slow" --cov=src --cov-report=term-missing --cov-report=html:htmlcov --cov-report=xml --cov-fail-under=$(COV_FAIL_UNDER) --ignore=integration_tests --ignore=scripts --ignore=tests/integration/test_tier2_golden_master.py --ignore=tests/unit/test_infrastructure_complete.py
+	$(POETRY) run python -m pytest tests --cov=src --cov-report=term-missing --cov-report=html:htmlcov --cov-report=xml --cov-fail-under=$(COV_FAIL_UNDER)
 
-# Flaky in mixed-suite runs due shared async/global state; keep runnable separately.
+# Run just the distributed and asynchronous component checks.
 test-infrastructure:
 	$(POETRY) run pytest -q tests/unit/test_infrastructure_complete.py
 
@@ -104,13 +96,14 @@ build-docs:
 # CI parity aggregate
 # -----------------------------------------------------------------------------
 ci-local:
-	py -m pip install -q poetry
+	$(POETRY) check --lock
 	$(POETRY) install --no-interaction --no-ansi
 	$(MAKE) lint
 	$(MAKE) format-check
 	$(MAKE) type-check
-	$(MAKE) test-unit
-	$(MAKE) test-contracts
+	$(POETRY) run python scripts/price_anchor_check.py --check
+	$(POETRY) run python scripts/audit_t2_records.py --check
+	$(POETRY) run python -m pytest tests -ra
 	$(MAKE) verify-golden
 	$(MAKE) build-docs
 

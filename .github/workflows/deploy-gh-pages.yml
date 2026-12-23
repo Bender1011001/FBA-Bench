@@ -6,6 +6,8 @@ on:
     branches: [ main ]
     paths:
       - 'docs/**'
+      # Markdown reference edits are checked by leaderboard.yml without deploying the site.
+      - '!docs/**/*.md'
       - 'public_results/**'
       - 'generate_github_pages.py'
 

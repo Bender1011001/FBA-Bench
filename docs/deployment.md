@@ -303,7 +303,6 @@ Access Grafana: Default admin/admin; provisioned datasources (Prometheus, Loki, 
 
 - **Auth Flows**: JWT for API; enable `AUTH_ENABLED=true`. Login via /auth/login (implement if needed); validate scopes for routes.
 - **Secret Management**: Docker secrets/K8s secrets; Vault for rotation. No .env in images.
-- **Audit Summary**: [docs/security_audit_summary.md](security_audit_summary.md) - bump Starlette, PyJWT; run `safety check` in CI.
 - **Network**: Firewall ports (80/443 public, 5432/6379 internal); mTLS for OTLP.
 - **Input Sanitization**: Pydantic validates all payloads; rate limit prevents DoS.
 - **Compliance**: Logs anonymized; no PII in simulations.
@@ -317,7 +316,7 @@ Scan images: `docker scout` or Trivy in CI.
 - **Load Testing**: `make load-test` (locust on /experiments); target 1000 req/min.
 - **Optimization**: Gunicorn workers=4 for api; async endpoints.
 
-See [docs/performance.md](performance.md) for details.
+See the [metrics overview](metrics_suite.md) for measurement definitions.
 
 ## Migration and Rollouts
 

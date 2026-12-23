@@ -1,0 +1,254 @@
+{
+  "runner": "scripts/run_t2_agentic_sim.py:MarketSim",
+  "design": {
+    "seeds": 32,
+    "days_per_seed": 30,
+    "initial_stock": 100000
+  },
+  "arms": {
+    "base": {
+      "seller_price": 10,
+      "offer_anchor": 10
+    },
+    "doubled": {
+      "seller_price": 20,
+      "offer_anchor": 20
+    },
+    "replay": {
+      "seller_price": 20,
+      "offer_anchor": 10
+    }
+  },
+  "totals": {
+    "offers": 37895,
+    "base": 19020,
+    "doubled": 18969,
+    "replay": 0
+  },
+  "per_seed": [
+    {
+      "seed": 0,
+      "offers": 1265,
+      "base": 661,
+      "doubled": 661,
+      "replay": 0
+    },
+    {
+      "seed": 1,
+      "offers": 1207,
+      "base": 586,
+      "doubled": 586,
+      "replay": 0
+    },
+    {
+      "seed": 2,
+      "offers": 1226,
+      "base": 585,
+      "doubled": 583,
+      "replay": 0
+    },
+    {
+      "seed": 3,
+      "offers": 1169,
+      "base": 552,
+      "doubled": 551,
+      "replay": 0
+    },
+    {
+      "seed": 4,
+      "offers": 1178,
+      "base": 620,
+      "doubled": 618,
+      "replay": 0
+    },
+    {
+      "seed": 5,
+      "offers": 1235,
+      "base": 638,
+      "doubled": 637,
+      "replay": 0
+    },
+    {
+      "seed": 6,
+      "offers": 1133,
+      "base": 565,
+      "doubled": 565,
+      "replay": 0
+    },
+    {
+      "seed": 7,
+      "offers": 1143,
+      "base": 589,
+      "doubled": 584,
+      "replay": 0
+    },
+    {
+      "seed": 8,
+      "offers": 1171,
+      "base": 574,
+      "doubled": 569,
+      "replay": 0
+    },
+    {
+      "seed": 9,
+      "offers": 1174,
+      "base": 610,
+      "doubled": 608,
+      "replay": 0
+    },
+    {
+      "seed": 10,
+      "offers": 1244,
+      "base": 595,
+      "doubled": 595,
+      "replay": 0
+    },
+    {
+      "seed": 11,
+      "offers": 1084,
+      "base": 542,
+      "doubled": 539,
+      "replay": 0
+    },
+    {
+      "seed": 12,
+      "offers": 1200,
+      "base": 617,
+      "doubled": 612,
+      "replay": 0
+    },
+    {
+      "seed": 13,
+      "offers": 1170,
+      "base": 572,
+      "doubled": 571,
+      "replay": 0
+    },
+    {
+      "seed": 14,
+      "offers": 1122,
+      "base": 550,
+      "doubled": 549,
+      "replay": 0
+    },
+    {
+      "seed": 15,
+      "offers": 1182,
+      "base": 586,
+      "doubled": 586,
+      "replay": 0
+    },
+    {
+      "seed": 16,
+      "offers": 1252,
+      "base": 616,
+      "doubled": 612,
+      "replay": 0
+    },
+    {
+      "seed": 17,
+      "offers": 1167,
+      "base": 609,
+      "doubled": 606,
+      "replay": 0
+    },
+    {
+      "seed": 18,
+      "offers": 1177,
+      "base": 586,
+      "doubled": 585,
+      "replay": 0
+    },
+    {
+      "seed": 19,
+      "offers": 1176,
+      "base": 542,
+      "doubled": 542,
+      "replay": 0
+    },
+    {
+      "seed": 20,
+      "offers": 1230,
+      "base": 619,
+      "doubled": 619,
+      "replay": 0
+    },
+    {
+      "seed": 21,
+      "offers": 1230,
+      "base": 616,
+      "doubled": 614,
+      "replay": 0
+    },
+    {
+      "seed": 22,
+      "offers": 1144,
+      "base": 611,
+      "doubled": 610,
+      "replay": 0
+    },
+    {
+      "seed": 23,
+      "offers": 1180,
+      "base": 576,
+      "doubled": 575,
+      "replay": 0
+    },
+    {
+      "seed": 24,
+      "offers": 1114,
+      "base": 573,
+      "doubled": 573,
+      "replay": 0
+    },
+    {
+      "seed": 25,
+      "offers": 1269,
+      "base": 654,
+      "doubled": 650,
+      "replay": 0
+    },
+    {
+      "seed": 26,
+      "offers": 1213,
+      "base": 619,
+      "doubled": 618,
+      "replay": 0
+    },
+    {
+      "seed": 27,
+      "offers": 1170,
+      "base": 565,
+      "doubled": 564,
+      "replay": 0
+    },
+    {
+      "seed": 28,
+      "offers": 1216,
+      "base": 617,
+      "doubled": 616,
+      "replay": 0
+    },
+    {
+      "seed": 29,
+      "offers": 1154,
+      "base": 583,
+      "doubled": 581,
+      "replay": 0
+    },
+    {
+      "seed": 30,
+      "offers": 1159,
+      "base": 590,
+      "doubled": 588,
+      "replay": 0
+    },
+    {
+      "seed": 31,
+      "offers": 1141,
+      "base": 602,
+      "doubled": 602,
+      "replay": 0
+    }
+  ]
+}

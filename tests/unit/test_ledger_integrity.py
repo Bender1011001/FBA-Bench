@@ -26,10 +26,7 @@ class TestLedgerIntegrity:
     def ledger_core(self):
         """Create a fresh LedgerCore with chart of accounts."""
         core = LedgerCore()
-        # Use sync initialization for tests
-        import asyncio
-
-        asyncio.get_event_loop().run_until_complete(core.initialize_chart_of_accounts())
+        core.setup_chart_of_accounts()
         return core
 
     @pytest.fixture
@@ -41,9 +38,11 @@ class TestLedgerIntegrity:
         """A newly initialized ledger should pass integrity check."""
         assert ledger_core.verify_integrity() is True
 
-    def test_verify_integrity_passes_after_balanced_transaction(self, ledger_core):
+    @pytest.mark.asyncio
+    async def test_verify_integrity_passes_after_balanced_transaction(
+        self, ledger_core
+    ):
         """Integrity should pass after posting balanced transactions."""
-        import asyncio
 
         # Create a balanced transaction: inject equity
         tx = Transaction(
@@ -70,18 +69,16 @@ class TestLedgerIntegrity:
             )
         )
 
-        asyncio.get_event_loop().run_until_complete(ledger_core.post_transaction(tx))
+        await ledger_core.post_transaction(tx)
 
         assert ledger_core.verify_integrity() is True
 
-    def test_verify_integrity_fails_on_manual_imbalance(self, ledger_core):
+    @pytest.mark.asyncio
+    async def test_verify_integrity_fails_on_manual_imbalance(self, ledger_core):
         """Manually corrupting an account balance should trigger failure."""
-        import asyncio
 
         # First inject some capital to have non-zero balances
-        asyncio.get_event_loop().run_until_complete(
-            ledger_core.inject_equity(Money.from_dollars("5000"))
-        )
+        await ledger_core.inject_equity(Money.from_dollars("5000"))
 
         # Manually corrupt the cash balance (simulating a bug)
         cash_account = ledger_core.accounts.get("cash")
@@ -101,14 +98,12 @@ class TestLedgerIntegrity:
         # Restore balance
         cash_account.balance = original_balance
 
-    def test_verify_integrity_includes_revenue_and_expenses(self, ledger_core):
+    @pytest.mark.asyncio
+    async def test_verify_integrity_includes_revenue_and_expenses(self, ledger_core):
         """Revenue and expenses should be factored into equity for verification."""
-        import asyncio
 
         # Inject capital first
-        asyncio.get_event_loop().run_until_complete(
-            ledger_core.inject_equity(Money.from_dollars("1000"))
-        )
+        await ledger_core.inject_equity(Money.from_dollars("1000"))
 
         # Create a sale transaction
         # DR Cash 100, CR Sales Revenue 100
@@ -134,7 +129,7 @@ class TestLedgerIntegrity:
             )
         )
 
-        asyncio.get_event_loop().run_until_complete(ledger_core.post_transaction(tx))
+        await ledger_core.post_transaction(tx)
 
         # Should still pass - revenue is included in equity calculation
         assert ledger_core.verify_integrity() is True
@@ -144,14 +139,12 @@ class TestLedgerIntegrity:
         assert summary["total_revenue"].cents == 10000  # $100 in cents
         assert summary["equation_balanced"] is True
 
-    def test_get_accounting_equation_summary(self, ledger_core):
+    @pytest.mark.asyncio
+    async def test_get_accounting_equation_summary(self, ledger_core):
         """Summary should correctly break down all account types."""
-        import asyncio
 
         # Inject capital
-        asyncio.get_event_loop().run_until_complete(
-            ledger_core.inject_equity(Money.from_dollars("5000"))
-        )
+        await ledger_core.inject_equity(Money.from_dollars("5000"))
 
         summary = ledger_core.get_accounting_equation_summary()
 
@@ -167,9 +160,45 @@ class TestLedgerIntegrity:
         # Check equation is balanced
         assert summary["equation_balanced"] is True
 
+    @pytest.mark.asyncio
+    async def test_service_reports_track_capital_changes(self, ledger_service):
+        service = ledger_service
+        assert service.get_financial_position()["cash"] == Money.zero()
+        amount = Money.from_dollars("125.50")
+        tx_id = await service.initialize_capital(amount)
+        assert service.generate_balance_sheet().data["total_assets"] == amount
+        assert await service.get_cash_balance() == amount
+        assert await service.get_account_balance("cash") == amount
+        assert (await service.get_all_account_balances())["owner_equity"] == amount
+        assert (await service.trial_balance())["cash"] == amount
+        assert await service.is_trial_balance_balanced()
+        assert await service.get_trial_balance_difference() == Money.zero()
+        assert (await service.get_ledger_statistics())["total_transactions"] == 1
+        history = await service.get_transaction_history()
+        assert history[0].transaction_id == tx_id
+        assert await service.get_transactions_by_account("cash") == history
+        assert (
+            await service.get_transactions_by_type(TransactionType.EQUITY_INJECTION)
+            == history
+        )
+        await service.inject_equity(amount)
+        assert service.generate_balance_sheet().data["total_assets"] == amount + amount
+        position = service.get_financial_position()
+        assert position["cash"] == position["total_equity"] == amount + amount
+        assert (
+            position["inventory_value"] == position["accounts_payable"] == Money.zero()
+        )
+        assert position["current_period_profit"] == Money.zero()
+        assert position["accounting_identity_valid"] is True
+
     def test_service_verify_integrity_proxy(self, ledger_service):
         """DoubleEntryLedgerService should expose verify_integrity()."""
-        # Should pass with fresh ledger (no transactions yet)
+        # An empty account map can satisfy the balance equation vacuously.
+        assert {
+            "cash",
+            "inventory",
+            "owner_equity",
+        } <= ledger_service.core.accounts.keys()
         assert ledger_service.verify_integrity() is True
 
         # Summary should also work

@@ -393,12 +393,8 @@ class CrewAIRunner(AgentRunner):
             if bool(self._cfg.long_term_memory_enabled)
             else ""
         )
-        prompt = _format_task_prompt(
-            self._cfg, inp, long_term_memory_text=ltm_text
-        )
-        steps.append(
-            {"role": "system", "content": _effective_system_prompt(self._cfg)}
-        )
+        prompt = _format_task_prompt(self._cfg, inp, long_term_memory_text=ltm_text)
+        steps.append({"role": "system", "content": _effective_system_prompt(self._cfg)})
         steps.append({"role": "user", "content": prompt})
 
         try:

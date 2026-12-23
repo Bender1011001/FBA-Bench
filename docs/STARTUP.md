@@ -150,6 +150,6 @@ docker compose down -v
 - **Debug Mode**: Set `UVICORN_RELOAD=true` in `.env`
 - **Clear Godot Cache**: Delete `godot_gui/.godot/` folder
 
-For issues, check [CONTRIBUTING.md](CONTRIBUTING.md) or open a GitHub issue with logs.
+For issues, check [CONTRIBUTING.md](../CONTRIBUTING.md) or open a GitHub issue with logs.
 
 Last updated: January 2026

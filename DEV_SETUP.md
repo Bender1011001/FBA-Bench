@@ -1,218 +1,41 @@
-# FBA-Bench Development Setup
+# FBA-Bench development setup
 
-This guide provides step-by-step instructions for setting up the FBA-Bench project for local development. It reflects the standardized Poetry workflow, `src/` package structure, and Makefile-based commands for consistency and reproducibility.
+The [two offline checks](README.md#reproduce-the-pricing-test) need only Python. Use the instructions below to work on the simulation and API.
 
-## Prerequisites
+## Environment
 
-- **Python**: 3.10–3.13 (tested with 3.10+; Poetry manages versions).
-- **Poetry**: Dependency and environment manager. Install via:
-  ```
-  curl -sSL https://install.python-poetry.org | python3 -
-  ```
-  Add to PATH if needed (`export PATH="$HOME/.local/bin:$PATH"` on Unix).
-- **Git**: For cloning and version control.
-- **Docker** (optional): For containerized services like PostgreSQL, Redis, or full-stack dev.
-- **Node.js** (if using frontend components): 18+ for any JS/TS tools (e.g., in `web/` or `frontend/` if present).
-- **Make**: Standard on Unix; on Windows, use Git Bash, WSL, or install via Chocolatey (`choco install make`).
+Use a clean checkout with Python 3.12 and Poetry 2.4.1. Run from the repository root. The package declares Python 3.10 through 3.13. The locked groups include the tools for development and tests.
 
-Ensure your system meets these for smooth operation. No additional global packages are required—Poetry handles everything.
-
-## Installation
-
-### 1. Clone the Repository
-```
-git clone https://github.com/Bender1011001/FBA-Bench.git
-cd FBA-Bench
+```sh
+poetry check --lock
+poetry install --no-interaction --no-ansi
+poetry run python -m pytest tests -ra
 ```
 
-### 2. Install Dependencies with Poetry
-Poetry creates a virtual environment and installs from `pyproject.toml` and `poetry.lock`:
-```
-poetry install
-```
-This includes:
-- Runtime: FastAPI, SQLAlchemy, Pydantic, etc.
-- Dev groups: pytest, ruff, mypy, black, isort.
-- Optional: Add `--with dev` explicitly if needed.
+Use a disposable test checkout. The API fixtures create and remove a local SQLite database named `test_shared.db`. Do not point tests at a database containing data you need. The standard checks need no provider accounts, containers or Redis instance.
 
-Activate the shell for commands:
-```
-poetry shell
-```
-Or prefix with `poetry run` (e.g., `poetry run pytest`).
+## Focused checks
 
-**Notes**:
-- Locks ensure reproducibility; commit `poetry.lock`.
-- If switching Python versions, run `poetry env use python3.11` and reinstall.
-- For editable installs of sub-packages (e.g., `src/fba_bench_core`), Poetry handles via paths in `pyproject.toml`.
+| Change | Command |
+|---|---|
+| Market assumptions and saved model summaries | `poetry run python -m pytest tests/unit/test_public_checks.py` |
+| T2 clock and scheduled event timeline | `poetry run python -m pytest tests/integration/test_tier2_golden_master.py` |
+| Ledger balances and concurrency | `poetry run python -m pytest tests/unit/test_ledger_integrity.py tests/repro/test_ledger_concurrency.py` |
+| In-memory worker communication and batching | `poetry run python -m pytest tests/unit/test_infrastructure_complete.py` |
+| Saved reference folder structure | `poetry run python scripts/verify_golden_masters.py` |
 
-### 3. Verify Installation
-Run a quick check:
-```
-poetry run python -c "import fba_bench_core; print('Core imported successfully')"
-```
-Expected: No errors, confirming `src/` imports.
+If `aiohttp` is missing during collection, install the test group with `poetry install --with test`. A passing structural check does not verify the numerical correctness of a stored reference result.
 
-## Environment Configuration
+## Broader checks
 
-1. Copy the example:
-   ```
-   cp .env.example .env
-   ```
+With GNU Make, run `make ci-local` for the package checks, tests and local site build. The site generator writes to `docs/`, including generated timestamps. Review the diff before committing generated outputs. `make test-all` runs the suite with coverage reporting. `make type-check` reports typing issues without blocking the build. `make type-check-strict` is the separate strict check. The repository still has outstanding type errors. Passing the runtime suite does not establish complete type coverage.
 
-2. Edit `.env` for your setup (defaults are dev-friendly):
-   - **Database**: `DATABASE_URL=sqlite:///./fba_bench.db` (local SQLite; no server needed). For PostgreSQL: `postgresql+psycopg2://user:pass@localhost/fba_bench`.
-   - **Secrets**: `SECRET_KEY=dev-secret-change-me` (generate secure for prod), `JWT_SECRET=dev-jwt-secret`.
-   - **API Keys**: `OPENAI_API_KEY=sk-...` (or OpenRouter, etc.), `CLEARML_API_HOST=http://localhost:8080`.
-   - **Argon2 Params**: Defaults secure; tune for performance (`ARGON2_TIME_COST=3`, etc.).
-   - **Stripe** (if using billing): `STRIPE_SECRET_KEY=sk_test_...`, `STRIPE_WEBHOOK_SECRET=whsec_...`.
+## API
 
-Pydantic Settings in `config/model_config.py` loads `.env` automatically. Never commit `.env`—add to `.gitignore`.
+The application factory is in [src/fba_bench_api/main.py](src/fba_bench_api/main.py). For local development, use a disposable environment and the loopback interface.
 
-**Security Note**: Use `.env.prod` for production; tools like Docker secrets for orchestration.
-
-## Database Setup and Migrations
-
-The API uses Alembic for schema management (`alembic/`).
-
-1. Ensure `DATABASE_URL` in `.env`.
-
-2. Apply migrations:
-   ```
-   make be-migrate
-   ```
-   Or directly: `poetry run alembic upgrade head`.
-
-This creates tables (e.g., `users`, `experiments`, `metrics`) in the DB. For SQLite, `fba_bench.db` appears in root.
-
-**Verification**:
-- SQLite: `sqlite3 fba_bench.db "SELECT name FROM sqlite_master WHERE type='table';"`
-- PostgreSQL: `psql $DATABASE_URL -c "\dt"`.
-- Expected: Tables like `users` (id, email, password_hash, etc.).
-
-**Troubleshooting**:
-- "No such table": Re-run migrations.
-- Connection errors: Check URL format; ensure Postgres running (`docker-compose up postgres` if using Docker).
-- Alembic config: `alembic.ini` points to `.env`; edit if custom.
-
-## Running the Project
-
-### API Server
-Start the FastAPI app:
-```
-poetry run uvicorn fba_bench_api.main:get_app --factory --reload --host 0.0.0.0 --port 8000
-```
-- `--reload`: Auto-restarts on code changes (dev only).
-- Access: http://localhost:8000/docs (Swagger UI), /redoc (ReDoc).
-- Logs: Includes startup checks (DB connect, env validation).
-
-For full stack (with Redis, ClearML):
-```
-make dev-up  # If Makefile target; else docker-compose -f docker-compose.dev.yml up
+```sh
+poetry run uvicorn fba_bench_api.main:get_app --factory --host 127.0.0.1 --port 8000
 ```
 
-### Example Runs
-- Simple simulation: `poetry run python examples/learning_example.py`
-- Benchmark: `poetry run python scripts/run_benchmark.py --config configs/smoketest.yaml`
-- Experiment CLI: `poetry run python experiment_cli.py --scenario core.sourcing`
-
-Outputs to `results/` or `artifacts/`; tracked in ClearML if configured.
-
-### Frontend (if applicable)
-If JS components (e.g., dashboard in `web/`):
-```
-cd web
-npm install
-npm run dev  # Vite server at http://localhost:5173
-```
-Set `VITE_API_BASE_URL=http://localhost:8000` in `web/.env`.
-
-## Standardized Commands (Makefile)
-
-The `Makefile` provides CI/CD parity. Run from root:
-
-- **Lint**: `make lint` – Ruff static analysis.
-- **Format Check**: `make format-check` – Verify black/ruff-format/isort.
-- **Format Fix**: `make format-fix` – Auto-format sources.
-- **Type Check**: `make type-check` – Mypy strict on `src/`.
-- **Tests**:
-  - Contracts: `make test-contracts` – Fast schema/API checks.
-  - Unit/Integration: `poetry run pytest -m "not integration"` (default skips integration).
-  - Full Suite + Coverage: `make test-all` – All tests, generates `.coverage` and `coverage.xml`.
-  - Integration Only: `poetry run pytest -m integration -v`.
-- **Local CI**: `make ci-local` – Full lint/format/type/test bundle (mirrors GitHub Actions).
-- **Migrations**: `make be-migrate` – Alembic upgrade.
-- **Pre-Commit**: Install hooks: `make pre-commit-install`; Run: `make pre-commit-run`.
-
-**Example Workflow**:
-```
-make ci-local  # All checks
-git add .
-git commit -m "feat(benchmarking): add validator"
-```
-
-**Customization**: Edit `Makefile` for new targets; uses `poetry run` internally.
-
-## Testing
-
-### Running Tests
-- All (fast): `poetry run pytest -q` – Unit/contracts only.
-- Coverage: `make test-all` – Reports missing lines.
-- Specific: `poetry run pytest tests/benchmarking/ -v`.
-
-Framework: Pytest with markers (`@pytest.mark.unit`, `@pytest.mark.integration`). Fixtures in `tests/fixtures/`. Coverage targets `src/` (>80% goal).
-
-**DB for Tests**: Uses in-memory SQLite; no external DB needed. Run `make test-all` post-setup.
-
-### Linting and Formatting
-Pre-commit hooks enforce on `git commit`. Manual:
-```
-make lint  # Check only
-make format-fix  # Apply
-```
-
-## Troubleshooting Common Issues
-
-### Poetry/Venv Problems
-- **"Poetry not found"**: Add to PATH; restart terminal.
-- **Version mismatch**: `poetry env info`; recreate: `poetry env remove --all && poetry install`.
-- **Lock conflicts**: `poetry lock --no-update`; resolve manually.
-
-### Database Errors
-- **SQLite locked**: Close other connections; delete `*.db` and re-migrate.
-- **Postgres connection refused**: Start server (`docker run -p 5432:5432 -e POSTGRES_PASSWORD=pass postgres`), update URL.
-- **Migration fails**: `poetry run alembic downgrade -1`; check `alembic/versions/`.
-
-### Import Errors
-- **"Module not found"**: Ensure `poetry shell` or `poetry run`; check `PYTHONPATH` if needed (rare).
-- **Cyclic imports**: Review `src/` layers; use absolute imports (`from src.fba_bench_core import ...`).
-
-### API Startup Fails
-- **Env missing**: Verify `.env` vars (e.g., `SECRET_KEY`); app logs specifics.
-- **Port in use**: Change `--port 8001`; kill process (`netstat -ano | findstr :8000` on Windows).
-- **CORS/HTTPS**: Dev defaults allow localhost; prod configure in `src/fba_bench_api/main.py`.
-
-### Tests Fail
-- **Integration skips**: Add `-m integration`.
-- **Coverage low**: Run `make test-all`; fix in `src/`.
-- **Fixture errors**: Check `tests/conftest.py`; ensure deps installed.
-
-### Performance/Slowdown
-- **Large simulations**: Use `--max-tokens 1024` in configs; monitor with `make lint` for inefficiencies.
-- **Memory**: Poetry envs are isolated; close unused terminals.
-
-### General
-- **Windows Paths**: Use forward slashes in URLs; Git Bash for commands.
-- **Clear Cache**: `poetry cache clear --all`; `rm -rf .mypy_cache .ruff_cache`.
-- **Logs**: Enable debug in `.env` (`LOG_LEVEL=DEBUG`); check `logs/`.
-- **Reinstall**: Nuclear option: `rm -rf .venv poetry.lock && poetry install`.
-
-For persistent issues, check [troubleshooting/](docs/troubleshooting/) or open an issue.
-
-## Next Steps
-
-- Run `make ci-local` to validate setup.
-- Explore examples: `examples/real_world_integration_example.py`.
-- Contribute: See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-This setup ensures a robust, reproducible dev environment aligned with project standards.
+The Godot project is optional. Provider-backed evaluation, database migrations and deployments are separate operations. Review the selected runner, settings and spending limits before using a provider. Never put credentials into a published result or issue.

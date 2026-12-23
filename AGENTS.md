@@ -1,87 +1,26 @@
-# Project Context (for coding agent)
+# FBA-Bench contributor guide
 
-## What this is
+This is an experimental e-commerce simulator for evaluating AI agents. Start with [README.md](README.md) and the [pricing control](experiments/README.md). The historical model records include errors and mismatched run IDs.
 
-FBA-Bench is a high-fidelity business simulation benchmark for evaluating AI in complex e-commerce scenarios. It simulates market dynamics, inventory management, and adversarial events over extended timelines.
+## Verify from a fresh checkout
 
-## Current goal
+```sh
+python scripts/price_anchor_check.py --check
+python scripts/audit_t2_records.py --check
+```
 
-- Standardize project documentation and agent rules across all repos.
-- Fix any remaining documentation drift between `AGENTS.md`, `README.md`, and `CONTRIBUTING.md`.
-- Ensure all "How to run" commands are 100% copy/pasteable and verified.
+These use Python 3.10+ and the standard library. Add `--json` for row-level results. The second check compares the recorded classifications, including failures. Keep the original model records intact.
 
-## Repo map
+For the full suite use Python 3.12, Poetry 2.4.1 and the [development setup](DEV_SETUP.md). Run `poetry run python -m pytest tests -ra`. Use `make ci-local` for the broader checks including a local site build. Provider runs can spend money. Keep credentials out of the checkout, generated reports and commits.
 
-- `src/` — Core application logic (`fba_bench_core`, `fba_bench_api`, `agents`, `agent_runners`, etc.)
-- `tests/` — Comprehensive test suite (unit, integration, contracts, performance)
-- `alembic/` — Database migrations for the FastAPI backend
-- `config/` & `configs/` — YAML configurations for simulations and models
-- `scripts/` — Utility scripts for orchestration and validation
-- `docs/` — Deeper technical documentation and guides
-- `godot_gui/` — Immersive GUI for simulation visualization
+## Where to work
 
-## How to run
+- `src/fba_bench_core` contains the simulation clock. `src/fba_bench_api` serves FastAPI.
+- `scripts/run_t2_agentic_sim.py` contains a separate market model. Record which runner produced each result.
+- `experiments/` contains the offline controls. `tests/` covers unit, contract and integration behavior.
+- `config/`, `configs/` and `src/scenarios/` contain settings and scenarios. `godot_gui/` contains the optional viewer. `alembic/` holds migrations.
+- Leave `golden_masters/` unchanged. `scripts/verify_golden_masters.py` checks file structure only.
 
-- **Install:**
-  ```powershell
-  poetry install
-  ```
+## Conventions
 
-- **Dev:**
-  ```powershell
-  # Start the API server
-  poetry run uvicorn fba_bench_api.main:get_app --factory --reload --host 127.0.0.1 --port 8000
-  ```
-
-- **Test:**
-  ```powershell
-  # Run all unit/contract tests
-  make test-contracts
-  # Run full suite with coverage
-  make test-all
-  ```
-
-- **Lint/format:**
-  ```powershell
-  make lint
-  make format-fix
-  ```
-
-- **Build:**
-  ```powershell
-  docker compose -f docker-compose.yml build
-  ```
-
-- **Deploy:**
-  ```powershell
-  # Dev deployment
-  docker compose -f docker-compose.dev.yml up -d
-  ```
-
-## Environment
-
-- **Required tools/versions:**
-  - Python 3.10–3.13
-  - Poetry
-  - Make
-  - Godot 4.5+ (optional, for GUI)
-
-- **Secrets/env vars:**
-  - See `.env.example` for required keys. Never commit real secrets.
-
-## Conventions (hard rules)
-
-- **Language/framework patterns:** Python 3.10+; Pydantic for data models/settings; FastAPI for API.
-- **Formatting/lint rules:** Ruff for linting, Black for formatting, Mypy for strict typing on `src/`.
-- **Error handling/logging expectations:** Use structured logging; keep public APIs typed; avoid cyclic imports.
-- **API/client conventions:** Use Conventional Commits (`feat(scope): ...`). PRs require rationale and validation results.
-
-## Known landmines
-
-- **Slow commands:** `make test-all` and `make ci-local` can take several minutes due to simulation length.
-- **OS-specific issues:** Windows requires `pwsh` for some `Makefile` targets or Git Bash.
-- **"Don't touch" areas:** `golden_masters/` contains reference data for regression testing.
-
-## Decision log (optional)
-
-- **2026-02-13:** Switch to standardized `AGENTS.md` template for cross-repo consistency.
+Use typed Python 3.10+, FastAPI and Pydantic for APIs and settings. Keep imports acyclic. Use structured logs, Ruff, Black and Mypy. Follow [CONTRIBUTING.md](CONTRIBUTING.md), including Conventional Commits and a rationale and validation summary in pull requests.

@@ -4,33 +4,28 @@ import sys
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-import pytest
 
 # Add the project root to the Python path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
-# Use importorskip for optional infrastructure modules
-try:
-    from infrastructure.deployment import (
-        DeploymentConfig,
-        DeploymentEnvironment,
-        DeploymentManager,
-        DeploymentType,
-    )
-    from infrastructure.distributed_coordinator import DistributedCoordinator
-    from infrastructure.distributed_event_bus import (
-        DistributedEventBus,
-        MockRedisBroker,
-    )
-    from infrastructure.fast_forward_engine import FastForwardEngine
-    from infrastructure.llm_batcher import LLMBatcher
-    from infrastructure.performance_monitor import PerformanceMonitor
-    from infrastructure.resource_manager import ResourceManager
-except ImportError as e:
-    pytest.skip(f"Infrastructure modules not available: {e}", allow_module_level=True)
+from infrastructure.deployment import (
+    DeploymentConfig,
+    DeploymentEnvironment,
+    DeploymentManager,
+    DeploymentType,
+)
+from infrastructure.distributed_coordinator import DistributedCoordinator
+from infrastructure.distributed_event_bus import (
+    DistributedEventBus,
+    MockRedisBroker,
+)
+from infrastructure.fast_forward_engine import FastForwardEngine
+from infrastructure.llm_batcher import LLMBatcher
+from infrastructure.performance_monitor import PerformanceMonitor
+from infrastructure.resource_manager import ResourceManager
 
 
-class TestDistributedEventBus(unittest.TestCase):
+class TestDistributedEventBus(unittest.IsolatedAsyncioTestCase):
     """Test suite for the DistributedEventBus class."""
 
     def setUp(self):
@@ -38,21 +33,12 @@ class TestDistributedEventBus(unittest.TestCase):
         self.broker = MockRedisBroker()
         self.event_bus = DistributedEventBus(self.broker)
 
-    async def async_setUp(self):
-        """Async set up for tests that need it."""
-        await self.event_bus.start()
-
-    async def async_tearDown(self):
-        """Async tear down for tests that need it."""
-        await self.event_bus.stop()
-
     def test_event_bus_initialization(self):
         """Test that the event bus initializes correctly."""
         self.assertIsNotNone(self.event_bus)
         self.assertEqual(self.event_bus._broker, self.broker)
         self.assertEqual(len(self.event_bus._subscriptions), 0)
 
-    @pytest.mark.asyncio
     async def test_event_bus_start_stop(self):
         """Test starting and stopping the event bus."""
         await self.event_bus.start()
@@ -61,7 +47,6 @@ class TestDistributedEventBus(unittest.TestCase):
         await self.event_bus.stop()
         self.assertFalse(self.event_bus._running)
 
-    @pytest.mark.asyncio
     async def test_publish_and_subscribe(self):
         """Test publishing and subscribing to events."""
         await self.event_bus.start()
@@ -79,16 +64,37 @@ class TestDistributedEventBus(unittest.TestCase):
         test_data = {"message": "test"}
         await self.event_bus.publish_event("test_event", test_data)
 
-        # Give a moment for async processing
-        await asyncio.sleep(0.1)
-
-        # Verify the handler was called
-        self.assertEqual(len(received_events), 1)
-        self.assertEqual(received_events[0], test_data)
-
+        # Awaiting publication includes async subscribers. A second pass through
+        # the same broker must not invoke a local handler twice.
+        await asyncio.sleep(0)
+        expected = {"event_type": "test_event", "event_data": test_data}
+        self.assertEqual(received_events, [expected])
+        self.assertEqual(list(self.broker.get_queue("test_event")), [expected])
         await self.event_bus.stop()
 
-    @pytest.mark.asyncio
+    async def test_two_clients_share_one_broker_without_local_echo(self):
+        peer = DistributedEventBus(self.broker)
+        local, remote = AsyncMock(), AsyncMock()
+        await self.event_bus.subscribe_to_event("one", local)
+        await self.event_bus.subscribe_to_event("one", local)
+        await peer.subscribe_to_event("one", remote)
+        event = {"event_type": "one", "event_data": {"number": 42}}
+        await self.event_bus.publish_event("one", event)
+        local.assert_awaited_once_with(event)
+        remote.assert_awaited_once_with(event)
+        self.event_bus.unsubscribe("one", local)
+        await peer.publish_event("one", event)
+        self.assertEqual(local.await_count, 1)
+        self.assertEqual(remote.await_count, 2)
+        self.assertEqual(list(self.broker.get_queue("one")), [event, event])
+
+    def test_sync_delivery_with_and_without_broker(self):
+        for bus in [DistributedEventBus(), self.event_bus]:
+            receiver = Mock()
+            bus.subscribe("test", receiver)
+            bus.publish("test", 7)
+            receiver.assert_called_once_with({"event_type": "test", "event_data": 7})
+
     async def test_create_partition(self):
         """Test creating partitions."""
         await self.event_bus.start()
@@ -104,7 +110,6 @@ class TestDistributedEventBus(unittest.TestCase):
 
         await self.event_bus.stop()
 
-    @pytest.mark.asyncio
     async def test_register_worker(self):
         """Test registering workers."""
         await self.event_bus.start()
@@ -115,31 +120,33 @@ class TestDistributedEventBus(unittest.TestCase):
 
         # Verify the worker was registered
         self.assertIn("worker1", self.event_bus._workers)
-        self.assertEqual(self.event_bus._workers["worker1"], capabilities)
+        worker = self.event_bus._workers["worker1"]
+        self.assertEqual(worker["capabilities"], capabilities)
+        self.assertGreater(worker["registered_at"], 0)
 
         await self.event_bus.stop()
 
 
-class TestDistributedCoordinator(unittest.TestCase):
+class TestDistributedCoordinator(unittest.IsolatedAsyncioTestCase):
     """Test suite for the DistributedCoordinator class."""
 
     def setUp(self):
         """Set up test fixtures before each test method."""
         self.event_bus = Mock()
-        self.simulation_config = Mock()
+        self.simulation_config = Mock(
+            tick_interval_seconds=0.01, coordinator_ack_timeout_seconds=3.0
+        )
         self.coordinator = DistributedCoordinator(
             self.event_bus, self.simulation_config
         )
 
-    @pytest.mark.asyncio
     async def test_coordinator_initialization(self):
         """Test that the coordinator initializes correctly."""
         self.assertIsNotNone(self.coordinator)
         self.assertEqual(self.coordinator._distributed_event_bus, self.event_bus)
-        self.assertEqual(self.coordinator._simulation_config, self.simulation_config)
+        self.assertEqual(self.coordinator.simulation_config, self.simulation_config)
         self.assertEqual(len(self.coordinator._workers), 0)
 
-    @pytest.mark.asyncio
     async def test_coordinator_start_stop(self):
         """Test starting and stopping the coordinator."""
         # Mock the event bus methods
@@ -152,7 +159,6 @@ class TestDistributedCoordinator(unittest.TestCase):
         await self.coordinator.stop()
         self.assertFalse(self.coordinator._running)
 
-    @pytest.mark.asyncio
     async def test_spawn_worker(self):
         """Test spawning workers."""
         # Mock the event bus methods
@@ -171,55 +177,47 @@ class TestDistributedCoordinator(unittest.TestCase):
 
         await self.coordinator.stop()
 
-    @pytest.mark.asyncio
     async def test_coordinate_tick_progression(self):
-        """Test coordinating tick progression."""
-        # Mock the event bus methods
-        self.event_bus.subscribe_to_event = AsyncMock()
-        self.event_bus.publish_event = AsyncMock()
+        """A tick advances only after every registered worker acknowledges it."""
+        advanced = asyncio.Event()
 
+        async def observe(topic, payload, target_partition=None):
+            if topic == "GlobalTickAdvanceEvent":
+                advanced.set()
+
+        self.event_bus.publish_event = AsyncMock(side_effect=observe)
+        workers = [
+            await self.coordinator.spawn_worker({"partition_id": str(i)})
+            for i in range(2)
+        ]
+        await self.coordinator._handle_tick_acknowledgement(
+            {"worker_id": workers[0], "tick_number": 0}
+        )
         await self.coordinator.start()
+        try:
+            await asyncio.sleep(0)
+            self.assertFalse(advanced.is_set())
+            await self.coordinator._handle_tick_acknowledgement(
+                {"worker_id": workers[1], "tick_number": 0}
+            )
+            await asyncio.wait_for(advanced.wait(), timeout=2)
+            self.event_bus.publish_event.assert_any_await(
+                "GlobalTickAdvanceEvent", {"new_tick_number": 1}, target_partition=None
+            )
+        finally:
+            await self.coordinator.stop()
 
-        # Add a mock worker
-        self.coordinator._workers["worker1"] = Mock()
-        self.coordinator._workers["worker1"].send_tick = AsyncMock()
-        self.coordinator._workers["worker1"].send_tick.return_value = {"status": "ack"}
-
-        # Test tick progression
-        await self.coordinator.coordinate_tick_progression()
-
-        await self.coordinator.stop()
-
-    @pytest.mark.asyncio
     async def test_aggregate_simulation_results(self):
-        """Test aggregating simulation results."""
-        # Mock the event bus methods
-        self.event_bus.subscribe_to_event = AsyncMock()
-        self.event_bus.publish_event = AsyncMock()
-
-        await self.coordinator.start()
-
-        # Add mock workers with results
-        self.coordinator._workers["worker1"] = Mock()
-        self.coordinator._workers["worker1"].get_results = AsyncMock()
-        self.coordinator._workers["worker1"].get_results.return_value = {"profit": 1000}
-
-        self.coordinator._workers["worker2"] = Mock()
-        self.coordinator._workers["worker2"].get_results = AsyncMock()
-        self.coordinator._workers["worker2"].get_results.return_value = {"profit": 1500}
-
-        # Aggregate results
-        results = await self.coordinator.aggregate_simulation_results()
-
-        # Verify results
-        self.assertEqual(len(results), 2)
-        self.assertIn({"profit": 1000}, results)
-        self.assertIn({"profit": 1500}, results)
-
-        await self.coordinator.stop()
+        """The coordinator returns the collected results and clears its pending buffer."""
+        expected = [{"profit": 1000}, {"profit": 1500}]
+        self.coordinator._aggregated_results.extend(expected)
+        self.assertEqual(
+            await self.coordinator.aggregate_simulation_results(), expected
+        )
+        self.assertEqual(await self.coordinator.aggregate_simulation_results(), [])
 
 
-class TestFastForwardEngine(unittest.TestCase):
+class TestFastForwardEngine(unittest.IsolatedAsyncioTestCase):
     """Test suite for the FastForwardEngine class."""
 
     def setUp(self):
@@ -228,7 +226,6 @@ class TestFastForwardEngine(unittest.TestCase):
         self.simulation_orchestrator = Mock()
         self.engine = FastForwardEngine(self.event_bus, self.simulation_orchestrator)
 
-    @pytest.mark.asyncio
     async def test_engine_initialization(self):
         """Test that the engine initializes correctly."""
         self.assertIsNotNone(self.engine)
@@ -238,7 +235,6 @@ class TestFastForwardEngine(unittest.TestCase):
         )
         self.assertEqual(len(self.engine._agent_activities), 0)
 
-    @pytest.mark.asyncio
     async def test_engine_start_stop(self):
         """Test starting and stopping the engine."""
         # Mock the event bus methods
@@ -250,7 +246,6 @@ class TestFastForwardEngine(unittest.TestCase):
         await self.engine.stop()
         self.assertFalse(self.engine._running)
 
-    @pytest.mark.asyncio
     async def test_fast_forward_to_tick(self):
         """Test fast forwarding to a specific tick."""
         # Mock the event bus methods
@@ -271,22 +266,20 @@ class TestFastForwardEngine(unittest.TestCase):
         await self.engine.stop()
 
 
-class TestLLMBatcher(unittest.TestCase):
+class TestLLMBatcher(unittest.IsolatedAsyncioTestCase):
     """Test suite for the LLMBatcher class."""
 
     def setUp(self):
         """Set up test fixtures before each test method."""
         self.batcher = LLMBatcher()
 
-    @pytest.mark.asyncio
     async def test_batcher_initialization(self):
         """Test that the batcher initializes correctly."""
         self.assertIsNotNone(self.batcher)
         self.assertEqual(len(self.batcher._pending_requests), 0)
-        self.assertEqual(self.batcher._max_batch_size, 10)
-        self.assertEqual(self.batcher._timeout_ms, 100)
+        self.assertEqual(self.batcher.max_batch_size, 10)
+        self.assertEqual(self.batcher.batch_timeout_ms, 500)
 
-    @pytest.mark.asyncio
     async def test_batcher_start_stop(self):
         """Test starting and stopping the batcher."""
         await self.batcher.start()
@@ -295,7 +288,6 @@ class TestLLMBatcher(unittest.TestCase):
         await self.batcher.stop()
         self.assertFalse(self.batcher._running)
 
-    @pytest.mark.asyncio
     async def test_add_request(self):
         """Test adding requests to the batcher."""
         await self.batcher.start()
@@ -312,32 +304,29 @@ class TestLLMBatcher(unittest.TestCase):
 
         await self.batcher.stop()
 
-    @pytest.mark.asyncio
     async def test_set_batch_parameters(self):
         """Test setting batch parameters."""
         self.batcher.set_batch_parameters(
             max_size=20, timeout_ms=200, similarity_threshold=0.8
         )
 
-        self.assertEqual(self.batcher._max_batch_size, 20)
-        self.assertEqual(self.batcher._timeout_ms, 200)
-        self.assertEqual(self.batcher._similarity_threshold, 0.8)
+        self.assertEqual(self.batcher.max_batch_size, 20)
+        self.assertEqual(self.batcher.batch_timeout_ms, 200)
+        self.assertEqual(self.batcher.similarity_threshold, 0.8)
 
 
-class TestPerformanceMonitor(unittest.TestCase):
+class TestPerformanceMonitor(unittest.IsolatedAsyncioTestCase):
     """Test suite for the PerformanceMonitor class."""
 
     def setUp(self):
         """Set up test fixtures before each test method."""
         self.monitor = PerformanceMonitor()
 
-    @pytest.mark.asyncio
     async def test_monitor_initialization(self):
         """Test that the monitor initializes correctly."""
         self.assertIsNotNone(self.monitor)
         self.assertEqual(len(self.monitor._metrics_history), 0)
 
-    @pytest.mark.asyncio
     async def test_monitor_start_stop(self):
         """Test starting and stopping the monitor."""
         await self.monitor.start()

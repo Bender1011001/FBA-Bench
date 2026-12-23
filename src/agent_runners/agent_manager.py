@@ -636,8 +636,11 @@ class AgentManager:
         recent_events = list(self._events_by_tick.get(prev_tick, []))
         return {
             "tick": tick,
-            "simulation_time": self._current_simulation_time or datetime.now(timezone.utc),
-            "products": self._serialize_products_for_agents() if self.world_store else [],
+            "simulation_time": self._current_simulation_time
+            or datetime.now(timezone.utc),
+            "products": (
+                self._serialize_products_for_agents() if self.world_store else []
+            ),
             "recent_events": recent_events,
         }
 
@@ -1205,9 +1208,7 @@ class AgentManager:
         for k, v in (data or {}).items():
             try:
                 if isinstance(v, dict):
-                    safe_data[str(k)] = {
-                        str(kk): _jsonable(vv) for kk, vv in v.items()
-                    }
+                    safe_data[str(k)] = {str(kk): _jsonable(vv) for kk, vv in v.items()}
                 elif isinstance(v, list):
                     safe_data[str(k)] = [_jsonable(i) for i in v]
                 else:

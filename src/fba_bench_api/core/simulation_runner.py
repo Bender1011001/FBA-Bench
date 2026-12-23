@@ -271,7 +271,9 @@ class RealSimulationRunner:
             tick_profit_cents += int(summary.get("profit_cents", 0))
 
             # Ensure WorldStore state is updated before we publish the tick payload.
-            product = self._world_store.get_product_state(asin) if self._world_store else None
+            product = (
+                self._world_store.get_product_state(asin) if self._world_store else None
+            )
             if product:
                 product.inventory_quantity = max(0, inv_after)
                 product.last_updated = datetime.now(timezone.utc)
@@ -367,7 +369,9 @@ class RealSimulationRunner:
             baseline = int(self._inventory_baseline.get(asin, 0))
             if baseline <= 0:
                 continue
-            reorder_point = max(0, int(round(baseline * float(self._restock_reorder_ratio))))
+            reorder_point = max(
+                0, int(round(baseline * float(self._restock_reorder_ratio)))
+            )
             current_qty = int(self._world_store.get_product_inventory_quantity(asin))
             if current_qty <= reorder_point:
                 lead = int(self._restock_rng.randint(lead_min, lead_max))

@@ -30,15 +30,17 @@ class StatementsGenerator:
 
         # Ensure all transactions are posted (log warning if unposted exist)
         if self.ledger_core.unposted_transactions:
-            logger.warning(
-                "Unposted transactions exist. Posting them before generating balance sheet."
-            )
+            logger.warning("Unposted transactions are excluded from the balance sheet.")
 
         # Calculate account balances
-        balances = self.ledger_core.get_all_account_balances()
+        balances = self.ledger_core.snapshot_balances()
 
         # Prepare balance sheet data
-        balance_sheet_data = {"assets": {}, "liabilities": {}, "equity": {}}
+        balance_sheet_data: Dict[str, Any] = {
+            "assets": {},
+            "liabilities": {},
+            "equity": {},
+        }
 
         total_assets = Money.zero()
         total_liabilities = Money.zero()
@@ -111,10 +113,10 @@ class StatementsGenerator:
         # In a full implementation, this would filter transactions by date
 
         # Get account balances
-        balances = self.ledger_core.get_all_account_balances()
+        balances = self.ledger_core.snapshot_balances()
 
         # Prepare income statement data
-        income_statement_data = {"revenue": {}, "expenses": {}}
+        income_statement_data: Dict[str, Any] = {"revenue": {}, "expenses": {}}
 
         total_revenue = Money.zero()
         total_expenses = Money.zero()
@@ -163,27 +165,20 @@ class StatementsGenerator:
 
     def get_financial_position(self) -> Dict[str, Any]:
         """Get the current financial position for audit purposes."""
-        balance_sheet = self.generate_balance_sheet()
-        income_statement = self.generate_income_statement()
+        balance_sheet = self.generate_balance_sheet(force_refresh=True)
+        income_statement = self.generate_income_statement(force_refresh=True)
+        balances = self.ledger_core.snapshot_balances()
 
         return {
             "timestamp": datetime.now(),
-            "cash": self.ledger_core.get_cash_balance(),
-            "inventory_value": self.ledger_core.get_account_balance("inventory"),
-            "accounts_receivable": self.ledger_core.get_account_balance(
-                "accounts_receivable"
-            ),
+            "cash": balances["cash"],
+            "inventory_value": balances["inventory"],
+            "accounts_receivable": balances["accounts_receivable"],
             "total_assets": balance_sheet.data["total_assets"],
-            "accounts_payable": self.ledger_core.get_account_balance(
-                "accounts_payable"
-            ),
-            "accrued_liabilities": self.ledger_core.get_account_balance(
-                "accrued_liabilities"
-            ),
+            "accounts_payable": balances["accounts_payable"],
+            "accrued_liabilities": balances["accrued_liabilities"],
             "total_liabilities": balance_sheet.data["total_liabilities"],
-            "retained_earnings": self.ledger_core.get_account_balance(
-                "retained_earnings"
-            ),
+            "retained_earnings": balances["retained_earnings"],
             "current_period_profit": income_statement.data["net_income"],
             "total_equity": balance_sheet.data["total_equity"],
             "accounting_identity_valid": balance_sheet.data[

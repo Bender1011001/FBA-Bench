@@ -147,7 +147,8 @@ def build_day_digest_text(
         lines.append("- Events: " + ", ".join(parts[:16]))
     if tool_counts:
         lines.append(
-            "- Your actions: " + ", ".join(f"{k}={v}" for k, v in sorted(tool_counts.items()))
+            "- Your actions: "
+            + ", ".join(f"{k}={v}" for k, v in sorted(tool_counts.items()))
         )
 
     # Notable events (last N)
@@ -218,7 +219,11 @@ class LongTermMemoryStore:
         # Sort most important first, then most recently reviewed/created.
         items = sorted(
             self.items,
-            key=lambda m: (float(m.importance), int(m.last_reviewed_tick), int(m.created_tick)),
+            key=lambda m: (
+                float(m.importance),
+                int(m.last_reviewed_tick),
+                int(m.created_tick),
+            ),
             reverse=True,
         )[: self.prompt_items]
         lines = ["LONG-TERM MEMORY (selected):"]
@@ -298,7 +303,11 @@ class LongTermMemoryStore:
         # Enforce capacity (drop lowest-importance oldest)
         if len(self.items) > self.max_items:
             self.items.sort(
-                key=lambda m: (float(m.importance), int(m.last_reviewed_tick), int(m.created_tick))
+                key=lambda m: (
+                    float(m.importance),
+                    int(m.last_reviewed_tick),
+                    int(m.created_tick),
+                )
             )
             overflow = len(self.items) - self.max_items
             if overflow > 0:
@@ -369,4 +378,3 @@ __all__ = [
     "build_reflection_prompt",
     "extract_json_object",
 ]
-

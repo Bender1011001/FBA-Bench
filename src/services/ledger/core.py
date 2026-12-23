@@ -38,7 +38,11 @@ class LedgerCore:
         self._lock = asyncio.Lock()
 
     async def initialize_chart_of_accounts(self) -> None:
-        """Initialize the standard chart of accounts."""
+        """Retain the asynchronous interface for existing callers."""
+        self.setup_chart_of_accounts()
+
+    def setup_chart_of_accounts(self) -> None:
+        """Populate the chart synchronously before the first transaction."""
         # Asset accounts (debit normal)
         self.add_account(
             Account(
@@ -364,8 +368,11 @@ class LedgerCore:
                 raise ValueError(f"Account {account_id} not found")
             return account.balance
 
-    def _get_all_account_balances(self) -> Dict[str, Money]:
-        """Internal unlocked version."""
+    def snapshot_balances(self) -> Dict[str, Money]:
+        """Copy current balances in one event-loop turn for synchronous reports.
+
+        Asynchronous readers use get_all_account_balances to take the ledger lock.
+        """
         return {
             account_id: account.balance for account_id, account in self.accounts.items()
         }
@@ -373,16 +380,16 @@ class LedgerCore:
     async def get_all_account_balances(self) -> Dict[str, Money]:
         """Get balances for all accounts."""
         async with self._lock:
-            return self._get_all_account_balances()
+            return self.snapshot_balances()
 
     async def trial_balance(self) -> Dict[str, Money]:
         """Generate a trial balance of all accounts."""
         async with self._lock:
-            return self._get_all_account_balances()
+            return self.snapshot_balances()
 
     def _is_trial_balance_balanced(self) -> bool:
         """Internal unlocked check."""
-        balances = self._get_all_account_balances()
+        balances = self.snapshot_balances()
         total_debits = Money.zero()
         total_credits = Money.zero()
 
@@ -402,7 +409,7 @@ class LedgerCore:
 
     def _get_trial_balance_difference(self) -> Money:
         """Internal unlocked difference calculation."""
-        balances = self._get_all_account_balances()
+        balances = self.snapshot_balances()
         total_debits = Money.zero()
         total_credits = Money.zero()
 

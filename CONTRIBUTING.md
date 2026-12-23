@@ -6,28 +6,17 @@ Thank you for considering contributing to FBA-Bench! We value contributions that
 
 This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to uphold it. Reports of unacceptable behavior can be sent to conduct@fba-bench.com.
 
-## Getting Started
+## Getting started
 
-### Prerequisites
-- Python 3.10–3.13
-- Poetry
-  - macOS/Linux:
-    - `curl -sSL https://install.python-poetry.org | python3 -`
-  - Windows (PowerShell):
-    - `(Invoke-WebRequest -Uri https://install.python-poetry.org -UseBasicParsing).Content | py -`
-- Git
-- Make (or Git Bash/WSL on Windows)
-- Docker (recommended for integration and deployment testing)
+Use Python 3.12, Poetry 2.4.1 and GNU Make for the development checks. The [setup guide](DEV_SETUP.md) covers focused tests and the optional API server.
 
-### Setup Development Environment
-Follow [DEV_SETUP.md](DEV_SETUP.md) for detailed instructions:
-1. Clone/fork the repo.
-2. `poetry install && poetry shell`
-3. Copy `.env.example` to `.env` and configure.
-4. `make be-migrate`
-5. Verify: `make ci-local`
+```sh
+poetry check --lock
+poetry install --no-interaction --no-ansi
+poetry run python -m pytest tests -ra
+```
 
-This ensures your environment matches production standards.
+The two [offline checks](README.md#reproduce-the-pricing-test) run without Poetry or provider accounts. Follow the [contributor guide](AGENTS.md) and keep reference data and historical evaluations intact. Include the command, runner, scenario and seed when reporting a result.
 
 ## Development Workflow
 
@@ -39,10 +28,10 @@ This ensures your environment matches production standards.
 ### Making Changes
 1. **Identify Issue**: Use or create a GitHub issue for your work.
 2. **Code**: Implement in `src/` packages. Prefer importing the installed package names (e.g., `from fba_bench_core...`, `from fba_bench_api...`).
-3. **Test Locally**: 
-    - Unit/Contracts: `poetry run pytest -q`
+3. **Test Locally**:
+    - Unit/Contracts: `poetry run python -m pytest tests/unit tests/contracts -q`
     - Full: `make test-all`
-    - Integration: `poetry run pytest -m integration -v`
+    - Integration: `poetry run python -m pytest tests/integration -v`
 4. **Lint and Format**: `make lint && make format-fix`
 5. **Type Check**:
    - Fast/local: `make type-check` (non-blocking)
@@ -81,7 +70,7 @@ All contributions must strictly follow the rules documented in [AGENTS.md](AGENT
 - **Dependencies**: Add via Poetry (`poetry add package` for prod, `--group dev` for tools). Pin in `pyproject.toml`.
 - **Async**: Use async where beneficial (e.g., API, LLM calls); pytest-asyncio for tests.
 
-Review [Coding Style](AGENTS.md#coding-style--naming-conventions) for details.
+Review [Coding Style](AGENTS.md#conventions) for details.
 
 ## Testing Requirements
 
@@ -90,7 +79,7 @@ All changes must include tests:
 - **Integration**: For cross-module interactions.
 - **Contracts**: Schema/API validation if affected.
 
-See [Testing Strategy](docs/testing.md) for types and commands. Tests must pass `make test-all`.
+Use the [focused checks](DEV_SETUP.md#focused-checks) while iterating. Run `make test-all` for the coverage gate and `make ci-local` for the broader checks.
 
 ## Documentation
 
