@@ -2,6 +2,10 @@
 
 FBA-Bench simulates the decisions an e-commerce seller makes about prices and inventory. The T2 market experiment and the event-driven simulator are separate programs. Their outputs answer different questions.
 
+## Explore the simulator
+
+[Open Studio](https://fbabench.com/studio/) to inspect an order stream, see a stock purchase change the cash balance and compare pricing policies. Follow the [Studio guide](STARTUP.md) to run your own settings locally.
+
 ## Start with the pricing experiment
 
 [Review the protocol and data](https://github.com/Bender1011001/FBA-Bench/tree/main/experiments) or rerun these commands from the repository root with Python 3.10 or newer.

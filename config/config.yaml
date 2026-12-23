@@ -10,7 +10,7 @@ server:
   host: "0.0.0.0"
   port: 8000
   cors_origins:
-    - "http://localhost:8080"  # Godot Local
+    - "http://localhost:8080"  # Local web preview
     - "https://fbabench.com"   # Production Domain
     - "https://www.fbabench.com"
 
@@ -113,7 +113,7 @@ security:
   enable_cors: true
   cors_origins:
     - "http://localhost:3000"
-    - "http://localhost:8080"  # Godot Local
+    - "http://localhost:8080"  # Local web preview
     - "https://fbabench.com"   # Production Domain
     - "https://www.fbabench.com"
   api_key_required: false

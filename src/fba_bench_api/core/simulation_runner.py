@@ -67,7 +67,7 @@ class SimulationState:
                 "total_profit": self.total_profit_cents / 100.0,
                 "units_sold": self.total_units_sold,
                 "inventory_value": self.inventory_value_cents / 100.0,
-                # Back-compat for existing UI fields in godot_gui/
+                # Preserve the inventory field used by earlier tick consumers.
                 "inventory_count": self.inventory_units,
                 "pending_orders": int(self.pending_orders),
             },

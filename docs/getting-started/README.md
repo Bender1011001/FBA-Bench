@@ -1,66 +1,15 @@
-# Getting Started
+# Getting started
 
-This guide gets you from zero to a working local environment.
+[Open Studio](https://fbabench.com/studio/) to inspect nine completed price and inventory simulations. To run a custom experiment locally, install Python 3.10 or newer and run this from the repository root.
 
-## Fastest Path: One-Click Demo (Docker)
-
-This starts a local demo stack (Nginx front door + API + Redis).
-
-```bash
-docker compose -f docker-compose.oneclick.yml up -d --build
+```sh
+python scripts/studio.py --open
 ```
 
-Open:
-- UI + docs site: http://localhost:8080
-- FastAPI docs (proxied): http://localhost:8080/docs
+The [Studio guide](../STARTUP.md) explains the controls, market rules and JSON downloads. On Windows, double-click `FBA-Studio.cmd`.
 
-Verify API health:
-```bash
-curl -sS http://localhost:8080/api/v1/health
-```
+## Run the separate API
 
-Verify API health (Windows PowerShell):
-```powershell
-curl.exe -sS http://localhost:8080/api/v1/health
-```
+The [development setup](https://github.com/Bender1011001/FBA-Bench/blob/main/DEV_SETUP.md) covers Poetry, tests and the FastAPI service. A local Studio run does not require that service.
 
-Stop:
-```bash
-docker compose -f docker-compose.oneclick.yml down
-```
-
-## Backend Only (No Docker)
-
-Prereqs:
-- Python 3.10 to 3.13
-- Poetry
-
-Install and run:
-```bash
-poetry install
-poetry run uvicorn fba_bench_api.main:get_app --factory --reload --host 127.0.0.1 --port 8000
-```
-
-Open Swagger UI:
-- http://localhost:8000/docs
-
-## Godot GUI (Optional)
-
-Option A: Godot Editor
-1. Open Godot 4.5+
-2. Import `godot_gui/`
-3. Press F5
-
-Option B: Launcher
-```bash
-poetry run python launch_godot_gui.py
-```
-
-If Godot is not on PATH, set `GODOT_EXE` to your Godot executable.
-
-## Next Steps
-
-- API reference: `docs/api/README.md`
-- Configuration: `docs/configuration.md`
-- Testing: `docs/testing.md`
-- Architecture: `docs/architecture.md`
+[Pricing experiment](https://github.com/Bender1011001/FBA-Bench/tree/main/experiments) · [Documentation index](../README.md)

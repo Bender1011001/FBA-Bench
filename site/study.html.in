@@ -15,6 +15,7 @@
       <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>FBA-Bench</a>
       <div class="navlinks">
         <a href="#records">Run archive</a>
+        <a href="studio/">Studio</a>
         <a href="docs/">Docs</a>
         <a class="source" href="https://github.com/Bender1011001/FBA-Bench">GitHub <span aria-hidden="true">↗</span></a>
       </div>
@@ -118,7 +119,7 @@
     <div class="wrap">
       <div class="footer-name">FBA-Bench</div>
       <div class="footer-links">
-        <a href="docs/">Documentation</a><a href="monitor.html">Run monitor</a>
+        <a href="studio/">Studio</a><a href="docs/">Documentation</a><a href="monitor.html">Run monitor</a>
         <a href="contact.html">Contact</a><a href="docs/#sponsorship.md">Sponsorship</a>
         <a href="docs/#terms.md">Terms</a><a href="docs/#privacy.md">Privacy</a><a href="docs/#disclaimer.md">Disclaimer</a>
       </div>

@@ -1,0 +1,10 @@
+{
+  "scenario": "surge",
+  "policy": "adaptive",
+  "market": "fixed",
+  "days": 30,
+  "seed": 42,
+  "cash": 10000,
+  "adjustment": 0,
+  "stock_days": 6
+}

@@ -34,7 +34,7 @@ Use `docker-compose.prod.yml` for secure, scaled deployment.
    # Up (detached, scaled)
    docker compose -f docker-compose.prod.yml up -d --scale api=3 --scale agent-worker=2
    ```
-   - Services: api (FastAPI, scaled), frontend (Nginx static), db (Postgres), redis, otel-collector, prometheus, grafana, clearml (optional).
+   - Services: api (FastAPI, scaled), static site (Nginx), db (Postgres), redis, otel-collector, prometheus, grafana, clearml (optional).
    - Ports: 80/443 (Nginx reverse proxy), 3000 (Grafana internal).
    - Volumes: Persist DB (/var/lib/postgresql/data), results (/app/results).
 
@@ -46,7 +46,7 @@ Use `docker-compose.prod.yml` for secure, scaled deployment.
 
 4. **Health & Verification**:
    - API: `curl -k https://your-domain/api/v1/health` → `{"status": "healthy"}`
-   - Frontend: https://your-domain (Nginx serves React build).
+   - Static site at https://your-domain (Nginx serves `docs/`).
    - Monitoring: Grafana http://your-domain:3000 (admin/admin; change password).
    - Logs: `docker compose logs -f api`
 
@@ -66,12 +66,12 @@ Use `docker-compose.prod.yml` for secure, scaled deployment.
      host: "0.0.0.0"
      port: 8000
      cors_origins:
-       - "http://localhost:8080"  # Godot Local
+       - "http://localhost:8080"  # Local static preview
        - "https://fbabench.com"   # Production Domain
        - "https://www.fbabench.com"
    ```
    - Ensure DNS points to your server/load balancer.
-   - CORS is pre-configured for both local Godot development and production.
+   - Studio serves its local API on the same origin as its browser interface. It does not require the separate service stack.
 
 ### Environment-Specific
 
@@ -109,7 +109,7 @@ For managed cloud platforms, use container services. Examples below; adapt for y
 
 ## Static site
 
-[Build and verify the study](leaderboard_publisher.md) with Python 3.10 or newer. Serve `docs/` as the web root. A static host can use the checked-in HTML and JSON directly. For a generated deploy, use `python generate_github_pages.py` as the build command and `docs` as the output directory. The public build uses only the saved records under `public_results/` and `experiments/`.
+[Build and verify the study](leaderboard_publisher.md) with Python 3.10 or newer. Serve `docs/` as the web root. A static host can use the checked-in HTML and JSON directly. For a generated deploy, use `python generate_github_pages.py` as the build command and `docs` as the output directory. The pricing study uses the saved records under `public_results/` and `experiments/`. The build regenerates the nine synthetic Studio runs through the T2 engine.
 
 The repository checks the static build on relevant pushes. The optional GitHub Pages workflow only publishes when Pages is enabled on the repository. To serve through a separate static host, keep its normal repository connection and custom domain configuration. The run monitor can also work with an independently updated snapshot.
 

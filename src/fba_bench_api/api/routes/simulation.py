@@ -286,7 +286,7 @@ async def run_simulation(
     # Build simulation configuration from metadata
     metadata = current.get("metadata", {}) or {}
 
-    # Speed controls (used by godot_gui/):
+    # Speed controls for event subscribers
     # - metadata.speed is treated as a multiplier where higher = faster wall-clock execution
     # - We keep the simulated time delta per tick stable by applying the multiplier to
     #   time_acceleration while inversely scaling tick_interval.

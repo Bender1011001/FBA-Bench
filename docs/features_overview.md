@@ -54,8 +54,8 @@ See: `docs/benchmark_philosophy.md`
 
 - Learning modules and post-run analysis tooling: `docs/learning_systems.md`
 
-## Visualization / Observer Mode
+## Store simulation and replay
 
-- Godot Simulation Theater (observer-friendly GUI) and recording workflows:
-  - `docs/RUNBOOK_SIM_THEATER.md`
-  - `scripts/record_godot_demo.ps1`
+- [Studio](STARTUP.md) runs the T2 market locally. Inspect a day, compare pricing rules or export the replay.
+- The [published interface](https://fbabench.com/studio/) replays nine recorded simulations. It can also load a Studio JSON file from your browser.
+- The [run monitor](https://fbabench.com/monitor.html) shows the available model records separately.

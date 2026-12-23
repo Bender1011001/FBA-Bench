@@ -22,7 +22,8 @@ This is a high-level map of the repository for readers who want to understand wh
 
 ## UI / Visualization
 
-- `godot_gui/`: Godot 4 Simulation Theater (observer mode). Used for demos, recording, and explainability.
+- `scripts/studio.py` starts a local browser interface. `scripts/studio_model.py` drives the T2 market and reconciles the daily records.
+- `docs/studio/` contains the interface, chart renderer, validation and generated replays. See [Studio](STARTUP.md).
 
 ## Documentation and offline studies
 

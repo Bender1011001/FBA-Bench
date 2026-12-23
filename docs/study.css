@@ -168,7 +168,7 @@ footer .wrap {flex-wrap:wrap; gap:20px}
   .wrap {width:90vw}
   nav {min-height:66px}
   .navlinks {gap:14px; font-size:.84rem}
-  .navlinks > a:first-child {display:none}
+  .navlinks > a:first-child, .navlinks > a[href="docs/"] {display:none}
   .source {padding:6px 9px}
   .source span {margin-left:1px}
   .brand {font-size:1.06rem; gap:8px}

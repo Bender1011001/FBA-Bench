@@ -14,6 +14,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Optional
 
+from scripts.studio_model import samples as studio_samples
 from tools import build_live_leaderboard as publisher
 from tools.render_study import render
 
@@ -25,6 +26,7 @@ INDEX_PATH = DOCS_DIR / "index.html"
 DOCS_HTML_PATH = DOCS_DIR / "docs" / "index.html"
 CONTACT_PATH = DOCS_DIR / "contact.html"
 
+STUDIO_RUNS = DOCS_DIR / "studio" / "samples.json"
 DEFAULT_SITE_URL = "https://fbabench.com"
 
 
@@ -100,6 +102,7 @@ Sitemap: {base}/sitemap.xml
     # Include only real HTML entry points.
     url_entries: list[tuple[str, str, str]] = [
         ("/", "monthly", "1.0"),
+        ("/studio/", "monthly", "0.9"),
         ("/monitor.html", "weekly", "0.5"),
         ("/docs/", "weekly", "0.6"),
         ("/sim-theater.html", "hourly", "0.5"),
@@ -205,6 +208,11 @@ def write_api_snapshots() -> None:
 
 def site_matches() -> bool:
     if (
+        not STUDIO_RUNS.is_file()
+        or STUDIO_RUNS.read_bytes().replace(b"\r\n", b"\n") != studio_samples()
+    ):
+        return False
+    if (
         not INDEX_PATH.is_file()
         or INDEX_PATH.read_text(encoding="utf-8") != study_page()
     ):
@@ -238,6 +246,8 @@ def write_docs_html() -> None:
             "title": "Core",
             "links": [
                 {"name": "Overview", "file": "README.md"},
+                {"name": "Studio guide", "file": "STARTUP.md"},
+                {"name": "Open Studio", "href": "../studio/"},
                 {
                     "name": "Development setup",
                     "href": "https://github.com/Bender1011001/FBA-Bench/blob/main/DEV_SETUP.md",
@@ -251,7 +261,6 @@ def write_docs_html() -> None:
             "links": [
                 {"name": "Simulation Runbook", "file": "RUNBOOK_SIM_BENCHMARK_V1.md"},
                 {"name": "Theater Runbook", "file": "RUNBOOK_SIM_THEATER.md"},
-                {"name": "Startup Guide", "file": "STARTUP.md"},
                 {"name": "Run monitor", "file": "leaderboard_publisher.md"},
             ],
         },
@@ -612,7 +621,7 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify the pricing page and derived JSON without writing files",
+        help="Verify the pricing page, Studio replays and derived JSON without writing files",
     )
     parser.add_argument(
         "--json", action="store_true", help="Print a structured build summary"
@@ -621,14 +630,16 @@ def main() -> int:
     if args.check:
         current = site_matches()
         message = (
-            "Study page and snapshot match the saved records"
+            "Study, Studio and snapshots match their inputs"
             if current
-            else "Stale study page or derived JSON. Run python generate_github_pages.py"
+            else "Stale study, replays or derived JSON. Run python generate_github_pages.py"
         )
         print(json.dumps({"ok": current, "message": message}) if args.json else message)
         return 0 if current else 1
     write_seo_files()
     write_api_snapshots()
+    STUDIO_RUNS.parent.mkdir(parents=True, exist_ok=True)
+    STUDIO_RUNS.write_bytes(studio_samples())
     write_index_html()
     write_docs_html()
     write_contact_html()

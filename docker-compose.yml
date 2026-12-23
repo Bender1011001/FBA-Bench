@@ -78,8 +78,7 @@ services:
       timeout: 10s
       retries: 3
 
-  # Note: Frontend GUI is now a Godot 4 application (see godot_gui/)
-  # Run with: python launch_godot_gui.py
+  # The separate local T2 interface requires only Python. See docs/STARTUP.md.
 
 volumes:
   postgres_data:

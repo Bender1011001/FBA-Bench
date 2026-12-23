@@ -1,155 +1,46 @@
-# FBA-Bench Startup Guide
+# FBA-Bench Studio
 
-This guide provides instructions for starting the FBA-Bench application. The project uses a Python FastAPI backend with a Godot 4 GUI for immersive simulation visualization.
+[Open the nine published replays](https://fbabench.com/studio/) or run your own shop on this computer. Studio uses the T2 order processor. It runs without a model account, a database or a build step.
 
-## Prerequisites
+## Run locally
 
-Before starting, ensure the following are installed and configured:
+Download and extract the [source ZIP](https://github.com/Bender1011001/FBA-Bench/archive/refs/heads/main.zip). Use Python 3.10 or newer. On Windows, double-click `FBA-Studio.cmd`. From any terminal in the project directory, run
 
-- **Docker Desktop**: Required for backend services (Postgres, Redis, API). Download from [docker.com](https://www.docker.com/products/docker-desktop/). Start Docker and ensure it's running (check system tray).
-- **Python 3.10+**: Required for the backend and launcher scripts.
-- **Poetry**: Python dependency manager for the backend. Install via `pip install poetry` or [official guide](https://python-poetry.org/docs/#installation). Verify: `poetry --version`.
-- **Godot 4.5+**: For the immersive GUI. Download from [godotengine.org](https://godotengine.org/download). 
-- **Git**: To clone the repo if needed. Verify: `git --version`.
-
-**Hardware**: At least 4GB RAM free, 2 CPU cores.
-
-**Ports**: Ensure the following are free:
-- 8000: API (FastAPI)
-- 5432: Postgres (if using)
-- 6379: Redis
-- 3000: Grafana (optional)
-- 9090: Prometheus (optional)
-
-Kill conflicting processes if needed (e.g., `netstat -ano | findstr :8000` on Windows).
-
-## Quick Start
-
-### Option A: One-Click Local Demo (Recommended)
-```
-docker compose -f docker-compose.oneclick.yml up -d --build
-```
-Open http://localhost:8080
-
-- API health (proxied): `curl.exe -sS http://localhost:8080/api/v1/health`
-- FastAPI docs (proxied): http://localhost:8080/docs
-
-### Option B: Backend Only (No Docker)
-```
-poetry install
-poetry run uvicorn fba_bench_api.main:get_app --factory --reload --host 127.0.0.1 --port 8000
-```
-Access the API docs at http://localhost:8000/docs.
-
-### Option C: Godot GUI Launcher
-```
-python launch_godot_gui.py
-```
-If Godot is not on PATH, set `GODOT_EXE` to your Godot executable path.
-
-## Using the Godot GUI
-
-The Godot GUI is located in `godot_gui/`. 
-
-### Running the GUI
-
-1. **Open with Godot Editor**:
-   - Launch Godot 4.5+
-   - Click **Import** → Browse to `godot_gui/`
-   - Select `project.godot` → **Import & Edit**
-   - Press **F5** to run the simulation
-
-2. **With the Launcher** (if Godot is in PATH):
-   ```bash
-   python launch_godot_gui.py
-   ```
-
-3. **Standalone Export**: Export the project from Godot and run the executable
-
-### GUI Features
-
-- **Simulation View**: Real-time 2D visualization of agent decisions, warehouse operations with zone visualization (Receiving, Storage, Packing, Shipping)
-- **Leaderboard**: Sortable, filterable rankings of AI models with verification status
-- **Sandbox**: Configure experiments with custom scenarios, agent models, and parameters
-
-### GUI Navigation
-
-- **Top Bar**: Switch between Simulation, Leaderboard, and Sandbox views
-- **Status Indicator**: Shows connection status (Green = Connected, Red = Disconnected)
-- **Simulation Controls**: Start/Stop/Step buttons, speed slider, scenario/model dropdowns
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/v1/health` | GET | Health check |
-| `/api/v1/simulation` | POST | Create new simulation |
-| `/api/v1/simulation/{id}/start` | POST | Start simulation |
-| `/api/v1/simulation/{id}/run` | POST | Run simulation (generates tick events) |
-| `/api/v1/scenarios` | GET | List available scenarios |
-| `/api/v1/llm/models` | GET | List available LLM models |
-| `/api/v1/leaderboard` | GET | Get leaderboard data |
-| `/ws/realtime` | WebSocket | Real-time event streaming |
-
-## Verification
-
-After startup, verify status:
-
-| Component       | Endpoint/Command                              | Expected Status                          |
-|-----------------|-----------------------------------------------|------------------------------------------|
-| API             | `curl.exe -sS http://localhost:8000/api/v1/health` | `{"status": "healthy", ...}` or `{"status": "degraded"}` |
-| Database        | `docker compose logs fba-postgres`            | No errors; connections accepted          |
-| Redis           | `docker exec fba-redis redis-cli -a fba_dev_redis ping` | `PONG`                       |
-| Godot GUI       | Launch via Godot Editor                       | Green "Connected" status indicator       |
-
-## Stopping and Cleanup
-
-```bash
-# Stop Docker services
-docker compose down
-
-# Stop with volume cleanup (removes DB data)
-docker compose down -v
+```sh
+python scripts/studio.py --open
 ```
 
-## Troubleshooting
+The browser opens at [127.0.0.1:8765](http://127.0.0.1:8765/). Press Ctrl+C in the terminal to stop. For a busy port, use `--port 0 --open`. Saved runs are specific to the browser, host and port. Export before changing machines or clearing browser data.
 
-### Common Issues
+## Try an experiment
 
-1. **Docker Not Running**:
-   - Error: "docker compose up failed"
-   - Fix: Start Docker Desktop. On Windows, ensure WSL2 enabled.
+1. Start on **Demand surge** with **Adaptive** pricing. Select **Revenue** or **Order fill rate** to change the chart. Use **Play**, the day slider or the arrow keys to inspect a morning’s stock and the day’s orders.
+2. Select **Day 6** in Market events. The item is selected after the day’s orders are drawn. Step to day 7 to see the first affected orders. Choose a product to see the selling price, stock purchases and unfilled orders.
+3. Open **Compare**. Run A and Run B have matching offer streams when the ordered lists of customer budgets, quantities, products and order IDs agree. A different stream changes the interpretation. For unequal durations the table stops at the shorter run.
+4. Use **New run** locally to change the market, seed, duration, cash, price adjustment or stock target. The hosted version lets you switch between recorded runs. **Export** saves the full replay, settings or daily CSV. Use **Run library** to reopen a replay, including a local run on the published site. The browser reads the file locally.
 
-2. **Port Conflicts**:
-   - Error: "Bind address already in use"
-   - Fix: Kill processes using the port or edit ports in `.env`.
+## What is measured
 
-3. **Godot Project Won't Open**:
-   - Error: Parse errors in GDScript files
-   - Fix: Clear the `.godot/` cache folder and reimport the project.
+The three pricing policies are fixed rules. All request every order. Each order contains one or two units. Customers draw a budget per unit within 10% of the market reference. A buyer with too little budget leaves before stock is checked. All transactions use US dollars. Records and CSV money columns use integer cents.
 
-4. **Godot Not Found**:
-   - Warning: "Godot not found in PATH"
-   - Fix: Open Godot manually and import the `godot_gui/` project.
+| Setting | Meaning |
+| --- | --- |
+| Adaptive | Add four percentage points below one day of stock. Subtract four at four days or more. Otherwise use the list price. |
+| List price or discount | Charge list price or 5% less. All policies also apply the configured price adjustment relative to list price. |
+| Stock target | Opening inventory is three days of nominal demand. Order up to the target at or below the lower of two days or half the target. Set zero to turn purchasing off. |
+| Demand surge | On days 6, 16, 26 and so on, choose an item. Multiply its demand by 2.5 for the next three days. |
+| Supply shock | The chosen item costs 60% more to restock for four days, including the event day. |
+| Customer budgets | Fixed uses list price. Seller-relative uses the price at the start of the day. The decision that follows cannot rewrite those budgets. |
 
-5. **WebSocket Connection Failed**:
-   - Symptom: GUI shows "Disconnected"
-   - Fix: Ensure the backend is running on port 8000. Check firewall settings.
+Cash changes by sales minus purchases of new stock. The store starts with inventory on hand. A cash increase is not a measure of accounting profit. Fill rate counts orders, including those above budget in the denominator. A missing agent output in the separate February archive is never treated as a zero.
 
-6. **API Health Check Fails**:
-   - Fix: Check backend logs: `docker compose logs fba-api`. Ensure `.env` is configured.
+## Verify or export without a browser
 
-7. **Docker Container Import Errors**:
-   - Error: "Could not import fba_bench_api"
-   - Fix: See the Docker note in Quick Start section for manual dependency installation.
+```sh
+python scripts/studio.py --check --json
+python scripts/studio.py --run experiments/studio-settings.json --output first-run.json
+```
 
-### Advanced Troubleshooting
+The check reproduces the nine published replays and compares the saved data. The second command writes a new file and refuses an existing name. Replace the example with exported settings to repeat another run. The default run closes with $30,597.40 cash after filling 951 of 1,706 orders. Results reflect the supplied prices, costs and synthetic demand.
 
-- **Full Restart**: `docker compose down -v && docker compose up -d`
-- **Logs**: `docker compose logs fba-api --tail 50`
-- **Debug Mode**: Set `UVICORN_RELOAD=true` in `.env`
-- **Clear Godot Cache**: Delete `godot_gui/.godot/` folder
-
-For issues, check [CONTRIBUTING.md](../CONTRIBUTING.md) or open a GitHub issue with logs.
-
-Last updated: January 2026
+[Studio model](https://github.com/Bender1011001/FBA-Bench/blob/main/scripts/studio_model.py) · [T2 market](https://github.com/Bender1011001/FBA-Bench/blob/main/scripts/run_t2_agentic_sim.py) · [Optional backend setup](https://github.com/Bender1011001/FBA-Bench/blob/main/DEV_SETUP.md)

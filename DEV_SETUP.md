@@ -1,6 +1,6 @@
 # FBA-Bench development setup
 
-The [two offline checks](README.md#reproduce-the-pricing-test) need only Python. Use the instructions below to work on the simulation and API.
+The [offline checks](README.md#reproduce-the-results-offline) and [Studio](docs/STARTUP.md) use only Python. Use the instructions below to work on the simulation and API.
 
 ## Environment
 
@@ -23,6 +23,7 @@ Each pytest process uses a separate SQLite database in a temporary directory. Th
 | Ledger balances and concurrency | `poetry run python -m pytest tests/unit/test_ledger_integrity.py tests/repro/test_ledger_concurrency.py` |
 | In-memory worker communication and batching | `poetry run python -m pytest tests/unit/test_infrastructure_complete.py` |
 | Metrics and reproducibility reports | `poetry run python -m pytest tests/unit/test_statistical_validator.py tests/unit/test_reproducibility_reports.py` |
+| Studio, cash reconciliation and the local HTTP server | `poetry run python -m pytest tests/unit/test_studio.py` |
 | Dashboard snapshots and delivery | `poetry run python -m pytest tests/unit/test_eventbus_delivery.py tests/unit/test_dashboard_snapshots.py` |
 | Distribution imports | `poetry build -f wheel` followed by `poetry run python -I scripts/check_distribution.py --json` |
 | Saved reference folder structure | `poetry run python scripts/verify_golden_masters.py` |
@@ -41,4 +42,4 @@ The application factory is in [src/fba_bench_api/main.py](src/fba_bench_api/main
 poetry run uvicorn fba_bench_api.main:get_app --factory --host 127.0.0.1 --port 8000
 ```
 
-The Godot project is optional. Provider-backed evaluation, database migrations and deployments are separate operations. Review the selected runner, settings and spending limits before using a provider. Never put credentials into a published result or issue.
+Run the independent T2 interface with `python scripts/studio.py --open`. Provider-backed evaluation, database migrations and deployments are separate operations. Review the selected runner, settings and spending limits before using a provider. Never put credentials into a published result or issue.

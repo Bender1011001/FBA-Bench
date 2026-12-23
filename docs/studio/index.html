@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="studio" content="replay" />
+    <meta
+      name="description"
+      content="Run a small simulated store and follow its orders, inventory and cash. Compare three pricing policies against the same customer offers."
+    />
+    <title>Market simulation · FBA-Bench Studio</title>
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./studio.css" />
+    <script type="module" src="./studio.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#workspace">Skip to workspace</a>
+    <header class="header">
+      <div class="shell mast">
+        <a class="brand" href="#overview" aria-label="FBA-Bench Studio home"
+          ><img src="./mark.svg" width="34" height="34" alt="" />FBA-Bench <span>Studio</span></a
+        >
+        <nav aria-label="Workspace">
+          <a href="#overview" data-view="overview"><i data-icon="grid"></i>Overview</a>
+          <a href="#compare" data-view="compare"><i data-icon="compare"></i>Compare</a>
+          <a href="#library" data-view="library"><i data-icon="archive"></i>Run library</a>
+        </nav>
+        <div class="tools">
+          <button class="mode" id="mode" aria-label="About this engine">
+            <span></span><b id="engine">Replay</b>
+          </button>
+          <button class="icon" id="theme" title="Change color theme" aria-label="Use dark theme">
+            <i data-icon="moon"></i>
+          </button>
+          <button class="icon" data-help title="Guide" aria-label="Open Studio guide">
+            <i data-icon="help"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="shell" id="workspace" tabindex="-1">
+      <noscript
+        ><p>
+          Studio needs JavaScript to draw the charts. The <a href="./samples.json">saved run data</a> is
+          available without it.
+        </p></noscript
+      >
+      <div id="load" role="status">Loading the recorded runs…</div>
+      <div id="app" hidden>
+        <div class="page-head">
+          <div>
+            <h1 id="title">Simulation</h1>
+            <p id="subtitle" class="subtitle"></p>
+          </div>
+          <div class="actions">
+            <button class="btn" id="export"><i data-icon="download"></i>Export</button>
+            <button class="btn primary" id="new">
+              <i data-icon="sliders"></i><span>Choose run</span>
+            </button>
+          </div>
+        </div>
+        <section id="overview" class="grid" aria-label="Simulation overview">
+          <div class="panel timeline">
+            <div id="kpis" class="kpis" role="group" aria-label="Chart metric"></div>
+            <div class="chart-head">
+              <div class="legend" id="plot-legend"></div>
+              <div class="segments" id="aggregation" role="group" aria-label="Chart aggregation">
+                <button data-scope="total" aria-pressed="true">To date</button>
+                <button data-scope="daily" aria-pressed="false">Daily</button>
+              </div>
+            </div>
+            <div class="plot" id="plot"></div>
+            <div class="playback">
+              <div class="transport">
+                <button class="icon" id="back" title="Previous day" aria-label="Previous day">
+                  <i data-icon="back"></i>
+                </button>
+                <button
+                  class="play"
+                  id="play"
+                  title="Play from first day"
+                  aria-label="Play from first day"
+                >
+                  <i data-icon="play"></i>
+                </button>
+                <button class="icon" id="next" title="Next day" aria-label="Next day">
+                  <i data-icon="next"></i>
+                </button>
+              </div>
+              <label for="day" id="position"></label>
+              <input type="range" id="day" min="1" value="30" max="30" aria-label="Simulation day" />
+              <select id="speed" aria-label="Playback speed">
+                <option value=".5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+              </select>
+            </div>
+          </div>
+          <aside class="panel daily" aria-label="Daily breakdown">
+            <div class="panel-head">
+              <h2>Day <span id="day-number"></span></h2>
+              <span class="tag" id="day-status"></span>
+            </div>
+            <div id="daily-data"></div>
+          </aside>
+          <section class="panel products">
+            <div class="panel-head">
+              <h2>Products</h2>
+              <span id="products-context"></span>
+            </div>
+            <div id="products"></div>
+          </section>
+          <section class="panel events">
+            <div class="panel-head">
+              <h2>Market events</h2>
+              <button class="link" id="all-events">All activity<i data-icon="right"></i></button>
+            </div>
+            <div id="events"></div>
+          </section>
+        </section>
+        <section id="compare" aria-label="Compare runs" hidden>
+          <div id="pickers" class="pair">
+            <label class="panel"
+              ><span><b class="dot"></b>Run A</span
+              ><select id="run-a" aria-label="Run A"></select
+            ></label>
+            <button class="btn" id="swap" aria-label="Swap runs"><i data-icon="swap"></i></button>
+            <label class="panel"
+              ><span><b class="dot alt"></b>Run B</span
+              ><select id="run-b" aria-label="Run B"></select
+            ></label>
+          </div>
+          <div class="panel comparison">
+            <div class="chart-head">
+              <div id="match" role="status"></div>
+              <select class="btn" id="comparison-metric" aria-label="Comparison metric"></select>
+            </div>
+            <div class="plot" id="compare-plot"></div>
+            <div id="delta"></div>
+          </div>
+        </section>
+        <section id="library" hidden aria-label="Run library">
+          <div class="panel">
+            <div class="panel-head">
+              <div class="segments" id="collection" role="group" aria-label="Saved records">
+                <button data-group="all" aria-pressed="true">Simulations</button>
+                <button data-group="archive" aria-pressed="false">Agent archive</button>
+              </div>
+              <button class="btn small" id="import"><i data-icon="upload"></i>Import JSON</button>
+              <input type="file" id="file" accept=".json,application/json" hidden />
+            </div>
+            <div id="runs"></div>
+          </div>
+          <p class="fine" id="library-note"></p>
+        </section>
+        <footer>
+          <div>
+            <span id="footnote"></span> <button class="link" id="parameters">Run settings</button>
+          </div>
+          <button class="link" data-help>How the market works <i data-icon="right"></i></button>
+        </footer>
+      </div>
+    </main>
+    <dialog id="dialog" aria-labelledby="dialog-title">
+      <div class="panel-head">
+        <h2 id="dialog-title"></h2>
+        <button aria-label="Close dialog" id="close" class="icon"><i data-icon="close"></i></button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+  </body>
+</html>

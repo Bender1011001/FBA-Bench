@@ -1,6 +1,20 @@
 # FBA-Bench
 
-FBA-Bench is an experimental e-commerce simulator for evaluating AI agents. It models seller decisions about prices, orders and inventory. The repository also includes a prompt battery, a FastAPI service and a Godot viewer.
+FBA-Bench is an experimental e-commerce simulator for evaluating AI agents. Follow a seller’s orders, prices, inventory and cash, then change one assumption and replay the market.
+
+**[Explore Studio](https://fbabench.com/studio/)** · [Compare pricing rules](https://fbabench.com/studio/#compare) · [Run locally](docs/STARTUP.md) · [Pricing study](https://fbabench.com/)
+
+[![Studio compares order outcomes, daily cash movements and remaining stock for three products.](experiments/studio.png)](https://fbabench.com/studio/)
+
+The published interface replays nine runs. Choose **Compare** to see three pricing policies face the same offers in each of three markets. Studio uses fixed rules. The archived model evaluations are a separate dataset.
+
+To run a custom simulation, use Python 3.10 or newer from the repository root. On Windows you can also double-click `FBA-Studio.cmd`.
+
+```sh
+python scripts/studio.py --open
+```
+
+No account, model service or additional packages are required. [The guide](docs/STARTUP.md) explains stock targets, event timing, playback, JSON export and the difference between cash flow and profit.
 
 ## Does a higher price cost the seller orders?
 
@@ -56,7 +70,7 @@ The advisory type check still reports errors across the wider codebase. The test
 | Tick generation and simulation events | [Orchestrator](src/fba_bench_core/simulation_orchestrator.py) · [T2 timeline test](tests/integration/test_tier2_golden_master.py) |
 | Decisions, inventory and order fills | [T2 market and model runner](scripts/run_t2_agentic_sim.py) |
 | Reproducibility | [What a repeat tells you](experiments/validation.md) · [Report tests](tests/unit/test_reproducibility_reports.py) |
-| API and visualization | [FastAPI entry point](src/fba_bench_api/main.py) · [Godot project](godot_gui/project.godot) |
+| API and visualization | [FastAPI entry point](src/fba_bench_api/main.py) · [Studio model](scripts/studio_model.py) · [Browser interface](docs/studio/) |
 | Development | [Setup](DEV_SETUP.md) · [Contributing](CONTRIBUTING.md) · [Agent guide](AGENTS.md) |
 
 Source is available under the [FBA-Bench Non-Commercial License](LICENSE).

@@ -265,7 +265,14 @@ class MarketSim:
                     prod.restock_cost_mult = 1.0
         self.state.events = active
 
-    def apply_decisions(self, decisions: Dict[str, Any], orders: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def apply_decisions(
+        self,
+        decisions: Dict[str, Any],
+        orders: List[Dict[str, Any]],
+        *,
+        outcomes: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Optionally trace generated order IDs without changing the result format."""
         results = {"revenue": 0.0, "costs": 0.0, "profit": 0.0, "fulfilled": 0, "stockouts": 0, "events": []}
 
         # Price changes.
@@ -314,16 +321,27 @@ class MarketSim:
             accepted = []
         accepted_set = set(str(x) for x in accepted)
         for o in orders:
-            if o["order_id"] not in accepted_set:
+            order_id = o["order_id"]
+            if order_id not in accepted_set:
+                if outcomes is not None:
+                    outcomes[order_id] = "declined"
                 continue
             prod = self.state.products.get(o["sku"])
             if not prod:
+                if outcomes is not None:
+                    outcomes[order_id] = "unavailable"
                 continue
             if float(prod.price) > float(o["customer_max_price"]):
+                if outcomes is not None:
+                    outcomes[order_id] = "price"
                 continue
             if prod.stock < int(o["quantity"]):
                 results["stockouts"] += 1
+                if outcomes is not None:
+                    outcomes[order_id] = "stock"
                 continue
+            if outcomes is not None:
+                outcomes[order_id] = "filled"
 
             prod.stock -= int(o["quantity"])
             rev = float(prod.price) * int(o["quantity"])

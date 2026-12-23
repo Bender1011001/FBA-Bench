@@ -21,6 +21,11 @@ jobs:
           python-version: "3.11"
       - run: python -S scripts/price_anchor_check.py --check
       - run: python -S scripts/price_response.py --check
+      - run: python -S scripts/studio.py --check --json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/studio/*.mjs
       - run: python -S scripts/audit_t2_records.py --check
 
   backend:

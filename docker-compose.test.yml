@@ -59,8 +59,7 @@ services:
     networks:
       - backend
 
-  # Note: Frontend GUI is now a Godot 4 application (see godot_gui/)
-  # Run with: python launch_godot_gui.py
+  # The separate local T2 interface requires only Python. See docs/STARTUP.md.
 
   # Test runner service for CI/CD
   test-runner:

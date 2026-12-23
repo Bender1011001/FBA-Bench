@@ -9,7 +9,7 @@ CLI:
   # Probe connection
   python scripts/smoke/ws_smoke.py --url "ws://localhost:8000/ws/realtime" --jwt "<TOKEN>"
 
-  # Flood test (e.g. for Godot GUI)
+  # Flood test for a local event consumer
   python scripts/smoke/ws_smoke.py --url "ws://localhost:8000/ws/realtime" --jwt "test" --rate 20 --topic "simulation-progress" --duration 30
 
 Behavior:
