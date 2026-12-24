@@ -1,5 +1,5 @@
 scenario_name: Tier 1 Moderate
-difficulty_tier: "moderate"  # Human-readable difficulty level (1=beginner, 2=moderate, 3=advanced, 4=expert)
+difficulty_tier: "moderate"  # Tier 1 of 0–3
 expected_duration: 90 # simulation days
 
 success_criteria:
@@ -44,13 +44,6 @@ agent_constraints:
   resource_constraints:
     marketing_budget: limited
     customer_service_capacity: medium
-
-# Deterministic profit shaping controls whether the simulation applies artificial
-# profit adjustments to ensure consistent results across runs. When enabled,
-# this helps maintain golden-run stability by reducing randomness in profit
-# calculations. However, it may artificially constrain the simulation and should
-# be disabled for more realistic agent testing scenarios.
-deterministic_profit_shaping: true
 
 # Optional bonus policy rewarding profit above the minimum target
 bonus_policy:

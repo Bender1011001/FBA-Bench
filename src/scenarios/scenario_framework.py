@@ -1,44 +1,25 @@
-"""
-Scenario Framework for FBA-Bench.
+"""Scenario input validation, catalog construction and step execution."""
 
-All randomness in this module uses deterministic RNG to ensure perfect
-reproducibility when provided with the same master seed.
-"""
+from __future__ import annotations
 
+import inspect
+from copy import deepcopy
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import yaml
 
-# Import deterministic RNG for reproducible scenario generation.
-#
-# Important: do not initialize a component RNG at import time. The deterministic RNG
-# requires a master seed to be set (typically at simulation start). Import-time side
-# effects break test collection and other tooling that imports modules eagerly.
-try:
-    from reproducibility.deterministic_rng import DeterministicRNG
-
-    _HAS_DETERMINISTIC_RNG = True
-except ImportError:  # pragma: no cover
-    import random  # noqa: F401
-
-    _HAS_DETERMINISTIC_RNG = False
-
-_scenario_rng = None
+from reproducibility.deterministic_rng import DeterministicRNG
+from .observations import normalize, validate, number
 
 
-def _get_scenario_rng():
-    if not _HAS_DETERMINISTIC_RNG:
-        return None
-    global _scenario_rng
-    if _scenario_rng is not None:
-        return _scenario_rng
+def _get_scenario_rng() -> Optional[DeterministicRNG]:
+    # The RNG service owns the per-seed cache. A second cache would survive reset().
     try:
-        _scenario_rng = DeterministicRNG.for_component("scenario_framework")
+        return DeterministicRNG.for_component("scenario_framework")
     except ValueError:
-        # Master seed not set yet: fall back to deterministic (non-random) behavior.
         return None
-    return _scenario_rng
 
 
 class ScenarioValidator:
@@ -61,34 +42,12 @@ class ScenarioValidator:
 
     @staticmethod
     def validate_consistency(config_data: Dict[str, Any]) -> bool:
-        if not config_data.get("scenario_name"):
-            print("Validation Warning: Scenario name is missing.")
+        try:
+            data = normalize(config_data)
+            ScenarioValidator.validate_initial_config(data)
+            validate(data)
+        except (TypeError, ValueError):
             return False
-
-        tier = config_data.get("difficulty_tier")
-        if not isinstance(tier, int) or not (0 <= tier <= 3):
-            print(f"Validation Error: Invalid difficulty_tier: {tier}. Must be 0-3.")
-            return False
-
-        duration = config_data.get("expected_duration")
-        if not isinstance(duration, int) or duration <= 0:
-            print(
-                f"Validation Error: Invalid expected_duration: {duration}. Must be positive integer."
-            )
-            return False
-
-        if not ScenarioValidator._validate_numerical_ranges(config_data):
-            print("Validation Error: Invalid numerical ranges in scenario parameters.")
-            return False
-
-        return True
-
-    @staticmethod
-    def _validate_numerical_ranges(config_data: Dict[str, Any]) -> bool:
-        market_conditions = config_data.get("market_conditions", {})
-        for key, value in market_conditions.items():
-            if isinstance(value, (int, float)) and value < 0:
-                return False
         return True
 
 
@@ -127,68 +86,38 @@ class ScenarioGenerator:
                 if scenario_rng:
                     return scenario_rng.randint(1, max(1, timeline // 3))
                 else:
-                    return timeline // 6  # Deterministic fallback
+                    return max(1, timeline // 6)  # Deterministic fallback
             elif pref == "late":
                 if scenario_rng:
                     return scenario_rng.randint(max(1, 2 * timeline // 3), timeline)
                 else:
-                    return 5 * timeline // 6  # Deterministic fallback
+                    return max(1, 5 * timeline // 6)  # Deterministic fallback
         if scenario_rng:
             return scenario_rng.randint(1, max(1, timeline))
         else:
-            return timeline // 2  # Deterministic fallback: midpoint
+            return max(1, timeline // 2)  # Deterministic fallback: midpoint
 
 
-class ScenarioConfig:
-    """
-    Defines the configuration for a single FBA simulation scenario.
-    Delegates validation and generation to helper classes.
-    """
+class _ScenarioRules:
+    """Shared generation rules for a loaded file and the in-memory manager."""
 
-    def __init__(self, config_data: Dict[str, Any]):
-        self.config_data = config_data
-        ScenarioValidator.validate_initial_config(self.config_data)
-
-    @classmethod
-    def from_yaml(cls, filepath: str):
-        """Load a ScenarioConfig from a YAML file."""
-        with open(filepath, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-        return cls(data or {})
-
-    def to_yaml(self, filepath: str):
-        """Save the ScenarioConfig to a YAML file."""
-        with open(filepath, "w", encoding="utf-8") as f:
-            yaml.safe_dump(self.config_data, f, indent=2)
+    config_data: Dict[str, Any]
 
     def validate_scenario_consistency(self) -> bool:
-        """
-        Lightweight validator on ScenarioConfig for backwards-compat with tests.
-        Prefer reusing ScenarioFramework.validate_scenario_consistency() when available.
-        """
-        try:
-            # Reuse the richer validator defined below on ScenarioFramework
-            sf = ScenarioFramework(self.config_data)  # type: ignore[name-defined]
-            return bool(sf.validate_scenario_consistency())
-        except (ValueError, TypeError, NameError):
-            # Minimal fallback: ensure required keys exist
-            required_keys = [
-                "scenario_name",
-                "difficulty_tier",
-                "expected_duration",
-                "success_criteria",
-                "market_conditions",
-                "external_events",
-                "agent_constraints",
-            ]
-            return all(k in self.config_data for k in required_keys)
+        return ScenarioValidator.validate_consistency(self.config_data)
+
+    def to_yaml(self, filepath: str) -> None:
+        with open(filepath, "w", encoding="utf-8") as stream:
+            yaml.safe_dump(self.config_data, stream, sort_keys=False)
 
     def generate_market_conditions(self, scenario_type: str) -> Dict[str, Any]:
         """
         Creates market environment parameters based on scenario type.
         Uses values from self.config_data['market_conditions'] and applies scenario-specific logic.
         """
-        market_params = self.config_data.get("market_conditions", {}).copy()
+        market_params: Dict[str, Any] = deepcopy(
+            self.config_data.get("market_conditions", {})
+        )
 
         # Apply scenario-specific market condition logic
         if scenario_type == "boom_and_bust":
@@ -247,24 +176,23 @@ class ScenarioConfig:
                 }
             )
         else:
-            # Default market conditions
-            market_params.update(
-                {
-                    "economic_cycle": "stable",
-                    "seasonality_pattern": "predictable",
-                    "market_volatility": "low",
-                    "consumer_confidence": "stable",
-                    "competition_level": "moderate",
-                }
-            )
+            # A named variation above overrides fields. The default environment
+            # fills only missing parameters, including when a supplied value is zero.
+            market_params = {
+                "economic_cycle": "stable",
+                "seasonality_pattern": "predictable",
+                "market_volatility": "low",
+                "consumer_confidence": "stable",
+                "competition_level": "moderate",
+                **market_params,
+            }
 
-        # Validate and normalize market parameters
         market_params = self._validate_market_params(market_params)
 
         return market_params
 
     def define_product_catalog(
-        self, category: str, complexity: str
+        self, category: str | list[str], complexity: str
     ) -> List[Dict[str, Any]]:
         """
         Sets available products and variants based on category and complexity.
@@ -276,7 +204,7 @@ class ScenarioConfig:
           fall back to the first category in the list.
         - Handles complexity values safely, falling back to 'medium_sku' when unknown.
         """
-        base_products = self.config_data.get("product_catalog", []).copy()
+        base_products = deepcopy(self.config_data.get("product_catalog", []))
 
         # Normalize categories to a list[str]
         if isinstance(category, list):
@@ -287,7 +215,7 @@ class ScenarioConfig:
             categories = []
 
         # Define product templates for different categories
-        product_templates = {
+        product_templates: Dict[str, Dict[str, Any]] = {
             "electronics": {
                 "base_attributes": [
                     "warranty",
@@ -352,7 +280,7 @@ class ScenarioConfig:
         }
 
         # Apply complexity-based modifications
-        complexity_modifiers = {
+        complexity_modifiers: Dict[str, Dict[str, Any]] = {
             "low_sku": {
                 "variant_multiplier": 1.2,
                 "price_adjustment": 0.9,
@@ -390,6 +318,11 @@ class ScenarioConfig:
             return None
 
         # Process products based on category and complexity
+        if not base_products:
+            for category_name in dict.fromkeys(categories or ["electronics"]):
+                base_products.extend(
+                    self._generate_default_products(category_name, complexity)
+                )
         processed_products: List[Dict[str, Any]] = []
 
         for product in base_products:
@@ -408,12 +341,11 @@ class ScenarioConfig:
 
                 # Generate variants based on complexity
                 base_variants = processed_product.get("variants", 1)
+                if isinstance(base_variants, list):
+                    processed_products.append(processed_product)
+                    continue
                 try:
-                    base_variants_int = (
-                        int(base_variants)
-                        if not isinstance(base_variants, list)
-                        else max(1, len(base_variants))
-                    )
+                    base_variants_int = int(base_variants)
                 except (ValueError, TypeError):
                     base_variants_int = 1
 
@@ -439,289 +371,9 @@ class ScenarioConfig:
 
             processed_products.append(processed_product)
 
-        # If no base products, generate default products for the provided categories (or a sensible default)
-        if not processed_products:
-            defaults_built = False
-            for cat in categories or []:
-                if cat in product_templates:
-                    processed_products.extend(
-                        self._generate_default_products(cat, complexity)
-                    )
-                    defaults_built = True
-            if not defaults_built:
-                # Fallback to a stable default category
-                processed_products = self._generate_default_products(
-                    "electronics", complexity
-                )
-
-        # Validate and normalize product catalog
         processed_products = self._validate_product_catalog(processed_products)
 
         return processed_products
-
-
-class ScenarioFramework:
-    """
-    Thin wrapper expected by tests; provides helpers to load and validate scenario configs.
-    """
-
-    def __init__(self, config_data: Optional[Dict[str, Any]] = None):
-        # Optional per-instance scenario config used by advanced helpers below
-        self.config_data: Dict[str, Any] = config_data or {}
-
-        # Simple in-memory stores expected by unit tests
-        self._scenarios: Dict[str, Dict[str, Any]] = {}
-        self._scenario_categories: Dict[str, Dict[str, Any]] = {}
-        self._scenario_templates: Dict[str, Dict[str, Any]] = {}
-
-    @staticmethod
-    def from_yaml(path: str) -> ScenarioConfig:
-        with open(path, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-        return ScenarioConfig(data)
-
-    @staticmethod
-    def build(config_data: Dict[str, Any]) -> ScenarioConfig:
-        return ScenarioConfig(config_data)
-
-    # ----------------------------
-    # Minimal CRUD surface (tests)
-    # ----------------------------
-    def _generate_id(self, prefix: str) -> str:
-        import uuid
-
-        return f"{prefix}_{uuid.uuid4().hex[:8]}"
-
-    # Scenarios
-    def create_scenario(self, scenario_data: Dict[str, Any]) -> str:
-        scenario_id = self._generate_id("scenario")
-        record = {
-            "id": scenario_id,
-            "name": scenario_data.get("name", "").strip(),
-            "description": scenario_data.get("description", "").strip(),
-            "category": scenario_data.get("category", "").strip(),
-            "parameters": scenario_data.get("parameters", {}) or {},
-            "steps": scenario_data.get("steps", []) or [],
-            "expected_outcomes": scenario_data.get("expected_outcomes", []) or [],
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "execution_history": [],
-        }
-        self._scenarios[scenario_id] = record
-        return scenario_id
-
-    def update_scenario(self, scenario_id: str, updated_data: Dict[str, Any]) -> None:
-        if scenario_id not in self._scenarios:
-            raise KeyError(f"Scenario '{scenario_id}' not found")
-        rec = self._scenarios[scenario_id]
-        for k in (
-            "name",
-            "description",
-            "category",
-            "parameters",
-            "steps",
-            "expected_outcomes",
-        ):
-            if k in updated_data:
-                rec[k] = updated_data[k]
-        rec["updated_at"] = datetime.now(timezone.utc).isoformat()
-
-    def delete_scenario(self, scenario_id: str) -> None:
-        if scenario_id in self._scenarios:
-            del self._scenarios[scenario_id]
-
-    def get_scenario(self, scenario_id: str) -> Optional[Dict[str, Any]]:
-        return self._scenarios.get(scenario_id)
-
-    def get_scenarios_by_category(self, category: str) -> List[Dict[str, Any]]:
-        cat = (category or "").strip()
-        return [
-            s
-            for s in self._scenarios.values()
-            if (s.get("category") or "").strip() == cat
-        ]
-
-    # Categories
-    def create_scenario_category(self, category_data: Dict[str, Any]) -> str:
-        category_id = self._generate_id("category")
-        self._scenario_categories[category_id] = {
-            "id": category_id,
-            "name": category_data.get("name", "").strip(),
-            "description": category_data.get("description", "").strip(),
-            "parent_category": category_data.get("parent_category"),
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        return category_id
-
-    # Templates
-    def create_scenario_template(self, template_data: Dict[str, Any]) -> str:
-        template_id = self._generate_id("template")
-        self._scenario_templates[template_id] = {
-            "id": template_id,
-            "name": template_data.get("name", "").strip(),
-            "description": template_data.get("description", "").strip(),
-            "category": template_data.get("category", "").strip(),
-            "parameters": template_data.get("parameters", {}) or {},
-            "steps": template_data.get("steps", []) or [],
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        return template_id
-
-    def create_scenario_from_template(self, scenario_data: Dict[str, Any]) -> str:
-        template_id = scenario_data.get("template_id")
-        if not template_id or template_id not in self._scenario_templates:
-            raise KeyError(
-                "Valid 'template_id' is required to create a scenario from template"
-            )
-        tpl = self._scenario_templates[template_id]
-
-        # Merge parameters (template defaults overridden by provided)
-        merged_params = dict(tpl.get("parameters", {}) or {})
-        merged_params.update(scenario_data.get("parameters", {}) or {})
-
-        new_scenario = {
-            "name": scenario_data.get("name", tpl.get("name", "Scenario")).strip(),
-            "description": scenario_data.get(
-                "description", tpl.get("description", "")
-            ).strip(),
-            "category": tpl.get("category", ""),
-            "parameters": merged_params,
-            "steps": list(tpl.get("steps", []) or []),
-            "expected_outcomes": scenario_data.get("expected_outcomes", []),
-        }
-        return self.create_scenario(new_scenario)
-
-    # Execution and validation
-    async def _execute_scenario_steps(
-        self, scenario: Dict[str, Any], params: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """
-        Execute scenario steps sequentially.
-        """
-        results = []
-        outcomes = []
-        status = "success"
-
-        steps = scenario.get("steps", [])
-        for i, step in enumerate(steps):
-            try:
-                # Basic execution logic: log step attempt
-                # In a real scenario, this would involve dispatching commands
-                # to agents or services based on step['action'].
-                step_result = {
-                    "step_index": i,
-                    "name": step.get("name", f"Step {i}"),
-                    "status": "completed",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
-                results.append(step_result)
-            except Exception as e:
-                status = "failed"
-                results.append(
-                    {
-                        "step_index": i,
-                        "name": step.get("name", f"Step {i}"),
-                        "status": "error",
-                        "error": str(e),
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                    }
-                )
-                break
-
-        return {
-            "status": status,
-            "results": results,
-            "outcomes": outcomes,
-        }
-
-    def execute_scenario(
-        self, scenario_id: str, execution_params: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
-        if scenario_id not in self._scenarios:
-            raise KeyError(f"Scenario '{scenario_id}' not found")
-        scenario = self._scenarios[scenario_id]
-        execution_params = execution_params or {}
-        result = self._execute_scenario_steps(scenario, execution_params)
-
-        # Record execution history
-        scenario.setdefault("execution_history", []).append(
-            {
-                "timestamp": datetime.now(timezone.utc),
-                "status": result.get("status", "unknown"),
-                "parameters": execution_params,
-                "results": result.get("results", []),
-            }
-        )
-        return result
-
-    def validate_scenario(self, scenario_id: str) -> Dict[str, Any]:
-        res = {"valid": True, "errors": [], "warnings": []}
-        sc = self._scenarios.get(scenario_id)
-        if not sc:
-            res["valid"] = False
-            res["errors"].append("Scenario not found")
-            return res
-
-        if not sc.get("name"):
-            res["valid"] = False
-            res["errors"].append("Scenario name is required")
-        if "category" not in sc or not isinstance(sc.get("category"), str):
-            res["valid"] = False
-            res["errors"].append("Scenario category is required")
-        if "parameters" in sc and not isinstance(sc["parameters"], dict):
-            res["valid"] = False
-            res["errors"].append("Scenario parameters must be a dict")
-        if "steps" in sc and not isinstance(sc["steps"], list):
-            res["valid"] = False
-            res["errors"].append("Scenario steps must be a list")
-        if "expected_outcomes" in sc and not isinstance(sc["expected_outcomes"], list):
-            res["valid"] = False
-            res["errors"].append("Scenario expected_outcomes must be a list")
-
-        return res
-
-    def get_scenario_execution_history(self, scenario_id: str) -> List[Dict[str, Any]]:
-        sc = self._scenarios.get(scenario_id)
-        return list(sc.get("execution_history", [])) if sc else []
-
-    def generate_scenario_report(self, scenario_id: str) -> Dict[str, Any]:
-        """
-        Generate a simple scenario report with execution history and basic statistics.
-
-        Expected by tests:
-          - Keys: 'scenario', 'execution_history', 'statistics'
-          - statistics.total_executions: int
-          - statistics.success_rate: float in [0,1]
-        """
-        sc = self._scenarios.get(scenario_id)
-        if not sc:
-            raise KeyError(f"Scenario '{scenario_id}' not found")
-
-        history: List[Dict[str, Any]] = list(
-            sc.get("execution_history", [])
-        )  # already list of dicts
-        total = len(history)
-        successes = sum(
-            1 for e in history if str(e.get("status", "")).lower() == "success"
-        )
-        success_rate = (successes / total) if total > 0 else 0.0
-
-        report = {
-            "scenario": {
-                "id": sc.get("id"),
-                "name": sc.get("name"),
-                "description": sc.get("description"),
-                "category": sc.get("category"),
-                "parameters": sc.get("parameters", {}),
-            },
-            "execution_history": history,
-            "statistics": {
-                "total_executions": total,
-                "successes": successes,
-                "failures": total - successes,
-                "success_rate": success_rate,
-            },
-        }
-        return report
 
     def schedule_external_events(
         self, timeline: int, event_types: List[str]
@@ -731,7 +383,7 @@ class ScenarioFramework:
         Uses values from self.config_data['external_events'] and applies scheduling logic.
         """
         base_events = self.config_data.get("external_events", []).copy()
-        scheduled_events = []
+        scheduled_events: List[Dict[str, Any]] = []
 
         # Define event templates for different event types
         event_templates = {
@@ -814,14 +466,14 @@ class ScenarioFramework:
 
         # Process base events
         for event in base_events:
-            scheduled_event = event.copy()
+            scheduled_event = deepcopy(event)
 
             # Ensure event has a scheduled tick
             if "tick" not in scheduled_event:
                 scheduled_event["tick"] = self._calculate_event_timing(event, timeline)
 
             # Add event metadata
-            scheduled_event["event_id"] = f"event_{len(scheduled_events) + 1}"
+            scheduled_event.setdefault("event_id", f"event_{len(scheduled_events)+1}")
             scheduled_event["status"] = "scheduled"
 
             scheduled_events.append(scheduled_event)
@@ -917,107 +569,20 @@ class ScenarioFramework:
 
             # Update base constraints with tier-specific values
             for key, value in tier_constraints.items():
-                base_constraints[key] = value
+                base_constraints.setdefault(key, value)
 
             # Apply additional tier-specific logic
             base_constraints = self._apply_tier_specific_logic(
                 base_constraints, difficulty_tier
             )
 
-        # Validate constraints
+        # User-provided constraints take precedence over every tier default.
+        base_constraints.update(deepcopy(self.config_data.get("agent_constraints", {})))
         base_constraints = self._validate_agent_constraints(
             base_constraints, difficulty_tier
         )
 
         return base_constraints
-
-    def validate_scenario_consistency(self) -> bool:
-        """
-        Ensures scenario parameters are coherent and internally consistent.
-        Performs comprehensive validation of all scenario parameters.
-        """
-        scenario_name = self.config_data.get("scenario_name")
-        if not scenario_name:
-            print("Validation Warning: Scenario name is missing.")
-            return False
-
-        # Validate difficulty tier
-        tier = self.config_data.get("difficulty_tier")
-        if not isinstance(tier, int) or not (0 <= tier <= 3):
-            print(f"Validation Error: Invalid difficulty_tier: {tier}. Must be 0-3.")
-            return False
-
-        # Validate duration
-        duration = self.config_data.get("expected_duration")
-        if not isinstance(duration, int) or duration <= 0:
-            print(
-                f"Validation Error: Invalid expected_duration: {duration}. Must be positive integer."
-            )
-            return False
-
-        # Validate success criteria
-        success_criteria = self.config_data.get("success_criteria")
-        if not isinstance(success_criteria, dict) or not success_criteria:
-            print("Validation Error: Missing or invalid success_criteria.")
-            return False
-
-        # Validate market conditions
-        market_conditions = self.config_data.get("market_conditions", {})
-        if not self._validate_market_conditions_consistency(market_conditions, tier):
-            print(
-                f"Validation Error: Market conditions are inconsistent with difficulty tier {tier}."
-            )
-            return False
-
-        # Validate external events
-        external_events = self.config_data.get("external_events", [])
-        if not self._validate_external_events_consistency(external_events, duration):
-            print(
-                "Validation Error: External events are inconsistent with scenario duration or timeline."
-            )
-            return False
-
-        # Validate agent constraints
-        agent_constraints = self.config_data.get("agent_constraints", {})
-        if not self._validate_agent_constraints_consistency(agent_constraints, tier):
-            print(
-                f"Validation Error: Agent constraints are inconsistent with difficulty tier {tier}."
-            )
-            return False
-
-        # Check for logical conflicts between scenario parameters
-        if not self._check_logical_conflicts():
-            print(
-                "Validation Error: Logical conflicts detected in scenario parameters."
-            )
-            return False
-
-        # Validate numerical ranges
-        if not self._validate_numerical_ranges():
-            print("Validation Error: Invalid numerical ranges in scenario parameters.")
-            return False
-
-        # Validate multi-agent configurations if present
-        if "multi_agent_config" in self.config_data:
-            if not self._validate_multi_agent_configuration(
-                self.config_data["multi_agent_config"]
-            ):
-                print(
-                    "Validation Error: Multi-agent configuration is incomplete or inconsistent."
-                )
-                return False
-
-        print(
-            f"Scenario '{scenario_name}' consistency validation passed (comprehensive check)."
-        )
-        return True
-
-    def to_yaml(self, filepath: str):
-        """Saves the ScenarioConfig to a YAML file."""
-        with open(filepath, "w") as f:
-            yaml.safe_dump(self.config_data, f, indent=2)
-
-    # Helper methods for scenario configuration
 
     def _validate_market_params(self, market_params: Dict[str, Any]) -> Dict[str, Any]:
         """Validates and normalizes market parameters."""
@@ -1028,14 +593,7 @@ class ScenarioFramework:
                 market_params[param] = "stable"  # Default value
 
         # Normalize parameter values
-        volatility_levels = ["low", "medium", "high", "very_high"]
-        if market_params.get("market_volatility") not in volatility_levels:
-            market_params["market_volatility"] = "medium"
-
-        confidence_levels = ["low", "low_to_moderate", "moderate", "high"]
-        if market_params.get("consumer_confidence") not in confidence_levels:
-            market_params["consumer_confidence"] = "moderate"
-
+        # Preserve numeric volatility and confidence supplied by a generator.
         return market_params
 
     def _generate_attribute_value(self, attribute: str, category: str) -> Any:
@@ -1085,6 +643,7 @@ class ScenarioFramework:
 
         if category in attribute_values and attribute in attribute_values[category]:
             values = attribute_values[category][attribute]
+            _scenario_rng = _get_scenario_rng()
             if _scenario_rng:
                 return _scenario_rng.choice(values)
             else:
@@ -1120,6 +679,7 @@ class ScenarioFramework:
         for idx, variant_type in enumerate(variant_types):
             if variant_type in variant_options:
                 options = variant_options[variant_type]
+                _scenario_rng = _get_scenario_rng()
                 if _scenario_rng:
                     variant_attributes[variant_type] = _scenario_rng.choice(options)
                 else:
@@ -1137,7 +697,7 @@ class ScenarioFramework:
         default_products = []
 
         # Define default product templates
-        default_templates = {
+        default_templates: Dict[str, List[Dict[str, Any]]] = {
             "electronics": [
                 {"name": "Smartphone", "base_price": 699, "variants": 3},
                 {"name": "Laptop", "base_price": 1299, "variants": 2},
@@ -1167,7 +727,7 @@ class ScenarioFramework:
 
         if category in default_templates:
             for template in default_templates[category]:
-                product = template.copy()
+                product = {**template, "category": category}
 
                 # Apply complexity-based pricing adjustments
                 if complexity == "low_sku":
@@ -1195,9 +755,8 @@ class ScenarioFramework:
             if "base_price" not in validated_product:
                 validated_product["base_price"] = 100  # Default price
 
-            # Validate price is positive
-            if validated_product["base_price"] <= 0:
-                validated_product["base_price"] = 100
+            if number(validated_product["base_price"], "base_price") <= 0:
+                raise ValueError("Product base_price must be positive")
 
             # Ensure variants are properly structured
             if "variants" in validated_product and isinstance(
@@ -1216,6 +775,7 @@ class ScenarioFramework:
     def _calculate_event_timing(self, event: Dict[str, Any], timeline: int) -> int:
         """Calculates the optimal timing for an event within the timeline (deterministic)."""
         safe_timeline = max(1, timeline)
+        _scenario_rng = _get_scenario_rng()
 
         # If event already has a timing preference, use it
         if "timing_preference" in event:
@@ -1224,27 +784,27 @@ class ScenarioFramework:
                 if _scenario_rng:
                     return _scenario_rng.randint(1, max(1, safe_timeline // 3))
                 else:
-                    return safe_timeline // 6
+                    return max(1, safe_timeline // 6)
             elif preference == "middle":
                 if _scenario_rng:
                     return _scenario_rng.randint(
-                        max(1, safe_timeline // 3), max(2, 2 * safe_timeline // 3)
+                        max(1, safe_timeline // 3), max(1, 2 * safe_timeline // 3)
                     )
                 else:
-                    return safe_timeline // 2
+                    return max(1, safe_timeline // 2)
             elif preference == "late":
                 if _scenario_rng:
                     return _scenario_rng.randint(
                         max(1, 2 * safe_timeline // 3), safe_timeline
                     )
                 else:
-                    return 5 * safe_timeline // 6
+                    return max(1, 5 * safe_timeline // 6)
 
         # Otherwise, distribute evenly across timeline (deterministic)
         if _scenario_rng:
             return _scenario_rng.randint(1, safe_timeline)
         else:
-            return safe_timeline // 2
+            return max(1, safe_timeline // 2)
 
     def _calculate_event_count(self, event_type: str, timeline: int) -> int:
         """Calculates the number of events of a given type to generate based on timeline."""
@@ -1272,6 +832,7 @@ class ScenarioFramework:
         duration_min, duration_max = template["duration_range"]
 
         # Select event type and impact level with deterministic RNG
+        _scenario_rng = _get_scenario_rng()
         if _scenario_rng:
             event_subtype = _scenario_rng.choice(types)
             impact_level = _scenario_rng.choice(impact_levels)
@@ -1324,7 +885,7 @@ class ScenarioFramework:
         self, events: List[Dict[str, Any]], timeline: int
     ) -> List[Dict[str, Any]]:
         """Validates and normalizes the event schedule."""
-        validated_events = []
+        validated_events: List[Dict[str, Any]] = []
 
         for event in events:
             validated_event = event.copy()
@@ -1343,7 +904,7 @@ class ScenarioFramework:
             if validated_event["tick"] < 1:
                 validated_event["tick"] = 1
             elif validated_event["tick"] > timeline:
-                validated_event["tick"] = timeline
+                continue  # Events after the horizon never move onto the last tick.
 
             # Ensure duration is positive
             if "duration" not in validated_event or validated_event["duration"] <= 0:
@@ -1395,140 +956,296 @@ class ScenarioFramework:
                     validated_constraints[constraint] = 0.1 + (difficulty_tier * 0.15)
 
         # Validate numerical ranges
-        if validated_constraints["initial_capital"] <= 0:
-            validated_constraints["initial_capital"] = 5000
-
-        if not (0 <= validated_constraints["max_debt_ratio"] <= 1):
-            validated_constraints["max_debt_ratio"] = 0.5
+        for name in ("initial_capital", "max_debt_ratio"):
+            if number(validated_constraints[name], name) < 0:
+                raise ValueError(f"{name} must be nonnegative")
 
         return validated_constraints
 
-    def _validate_market_conditions_consistency(
-        self, market_conditions: Dict[str, Any], difficulty_tier: int
-    ) -> bool:
-        """Validates that market conditions are consistent with the difficulty tier."""
-        # Check for logical consistency between market conditions and difficulty
-        high_volatility_tiers = [2, 3]
-        low_transparency_tiers = [2, 3]
 
-        # High difficulty should correlate with challenging market conditions
-        if difficulty_tier in high_volatility_tiers:
-            if market_conditions.get("market_volatility") in ["low", "very_low"]:
-                return False
+class ScenarioConfig(_ScenarioRules):
+    """
+    Defines the configuration for a single FBA simulation scenario.
+    Delegates validation and generation to helper classes.
+    """
 
-        if difficulty_tier in low_transparency_tiers:
-            if market_conditions.get("market_transparency") in ["high", "very_high"]:
-                return False
+    def __init__(self, config_data: Dict[str, Any]):
+        self.config_data = normalize(config_data)
+        ScenarioValidator.validate_initial_config(self.config_data)
+        validate(self.config_data)
 
-        return True
+    @classmethod
+    def from_yaml(cls, filepath: str):
+        """Load a ScenarioConfig from a YAML file."""
+        with open(filepath, encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        return cls(data or {})
 
-    def _validate_external_events_consistency(
-        self, external_events: List[Dict[str, Any]], duration: int
-    ) -> bool:
-        """Validates that external events are consistent with the scenario duration."""
-        for event in external_events:
-            # Check that event timing is within scenario duration
-            if "tick" in event and event["tick"] > duration:
-                return False
 
-            # Check that event duration doesn't exceed scenario duration
-            if "duration" in event and event["duration"] > duration:
-                return False
+class ScenarioFramework(_ScenarioRules):
+    """
+    Manage named scenarios and evaluate explicit step handlers.
+    """
 
-        return True
+    def __init__(self, config_data: Optional[Dict[str, Any]] = None):
+        # Optional per-instance scenario config used by advanced helpers below
+        self.config_data = normalize(config_data or {})
 
-    def _validate_agent_constraints_consistency(
-        self, agent_constraints: Dict[str, Any], difficulty_tier: int
-    ) -> bool:
-        """Validates that agent constraints are consistent with the difficulty tier."""
-        # Check that constraints align with difficulty tier
-        if difficulty_tier == 0:  # Beginner
-            if agent_constraints.get("initial_capital", 0) < 10000:
-                return False
-            if agent_constraints.get("max_debt_ratio", 0) > 0.2:
-                return False
-        elif difficulty_tier == 3:  # Expert
-            if agent_constraints.get("initial_capital", 0) > 7500:
-                return False
-            if agent_constraints.get("max_debt_ratio", 0) < 0.4:
-                return False
+        # Simple in-memory stores expected by unit tests
+        self._scenarios: Dict[str, Dict[str, Any]] = {}
+        self._scenario_categories: Dict[str, Dict[str, Any]] = {}
+        self._scenario_templates: Dict[str, Dict[str, Any]] = {}
 
-        return True
+    @staticmethod
+    def from_yaml(path: str) -> ScenarioConfig:
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        return ScenarioConfig(data)
 
-    def _check_logical_conflicts(self) -> bool:
-        """Checks for logical conflicts between scenario parameters."""
-        market_conditions = self.config_data.get("market_conditions", {})
-        external_events = self.config_data.get("external_events", [])
+    @staticmethod
+    def build(config_data: Dict[str, Any]) -> ScenarioConfig:
+        return ScenarioConfig(config_data)
 
-        # Check for conflicting market conditions
-        if market_conditions.get("economic_cycle") == "recession":
-            if market_conditions.get("consumer_confidence") in ["high", "very_high"]:
-                return False
+    # ----------------------------
+    # Minimal CRUD surface (tests)
+    # ----------------------------
+    def _generate_id(self, prefix: str) -> str:
+        import uuid
 
-        # Check for conflicting events
-        recession_events = [
-            e
-            for e in external_events
-            if e.get("type") in ["economic_crisis", "recession"]
+        return f"{prefix}_{uuid.uuid4().hex[:8]}"
+
+    # Scenarios
+    def create_scenario(self, scenario_data: Dict[str, Any]) -> str:
+        scenario_id = self._generate_id("scenario")
+        record = {
+            "id": scenario_id,
+            "name": scenario_data.get("name", "").strip(),
+            "description": scenario_data.get("description", "").strip(),
+            "category": scenario_data.get("category", "").strip(),
+            "parameters": scenario_data.get("parameters", {}) or {},
+            "steps": scenario_data.get("steps", []) or [],
+            "expected_outcomes": scenario_data.get("expected_outcomes", []) or [],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "execution_history": [],
+        }
+        self._scenarios[scenario_id] = deepcopy(record)
+        return scenario_id
+
+    def update_scenario(self, scenario_id: str, updated_data: Dict[str, Any]) -> None:
+        if scenario_id not in self._scenarios:
+            raise KeyError(f"Scenario '{scenario_id}' not found")
+        rec = self._scenarios[scenario_id]
+        for k in (
+            "name",
+            "description",
+            "category",
+            "parameters",
+            "steps",
+            "expected_outcomes",
+        ):
+            if k in updated_data:
+                rec[k] = deepcopy(updated_data[k])
+        rec["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    def delete_scenario(self, scenario_id: str) -> None:
+        if scenario_id in self._scenarios:
+            del self._scenarios[scenario_id]
+
+    def get_scenario(self, scenario_id: str) -> Optional[Dict[str, Any]]:
+        return deepcopy(self._scenarios.get(scenario_id))
+
+    def get_scenarios_by_category(self, category: str) -> List[Dict[str, Any]]:
+        cat = (category or "").strip()
+        return [
+            deepcopy(s)
+            for s in self._scenarios.values()
+            if (s.get("category") or "").strip() == cat
         ]
-        boom_events = [
-            e
-            for e in external_events
-            if e.get("type") in ["economic_boom", "growth_surge"]
-        ]
 
-        if recession_events and boom_events:
-            return False
+    # Categories
+    def create_scenario_category(self, category_data: Dict[str, Any]) -> str:
+        category_id = self._generate_id("category")
+        self._scenario_categories[category_id] = {
+            "id": category_id,
+            "name": category_data.get("name", "").strip(),
+            "description": category_data.get("description", "").strip(),
+            "parent_category": category_data.get("parent_category"),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return category_id
 
-        return True
+    # Templates
+    def create_scenario_template(self, template_data: Dict[str, Any]) -> str:
+        template_id = self._generate_id("template")
+        self._scenario_templates[template_id] = {
+            "id": template_id,
+            "name": template_data.get("name", "").strip(),
+            "description": template_data.get("description", "").strip(),
+            "category": template_data.get("category", "").strip(),
+            "parameters": template_data.get("parameters", {}) or {},
+            "steps": template_data.get("steps", []) or [],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return template_id
 
-    def _validate_numerical_ranges(self) -> bool:
-        """Validates that all numerical parameters are within acceptable ranges."""
-        # Validate market condition numerical values
-        market_conditions = self.config_data.get("market_conditions", {})
+    def create_scenario_from_template(self, scenario_data: Dict[str, Any]) -> str:
+        template_id = scenario_data.get("template_id")
+        if not template_id or template_id not in self._scenario_templates:
+            raise KeyError(
+                "Valid 'template_id' is required to create a scenario from template"
+            )
+        tpl = self._scenario_templates[template_id]
 
-        for key, value in market_conditions.items():
-            if isinstance(value, (int, float)):
-                if value < 0:
-                    return False
-                if key in ["interest_rates", "inflation_rate"] and value > 1.0:
-                    return False
+        # Merge parameters (template defaults overridden by provided)
+        merged_params = dict(tpl.get("parameters", {}) or {})
+        merged_params.update(scenario_data.get("parameters", {}) or {})
 
-        # Validate agent constraint numerical values
-        agent_constraints = self.config_data.get("agent_constraints", {})
+        new_scenario = {
+            "name": scenario_data.get("name", tpl.get("name", "Scenario")).strip(),
+            "description": scenario_data.get(
+                "description", tpl.get("description", "")
+            ).strip(),
+            "category": tpl.get("category", ""),
+            "parameters": merged_params,
+            "steps": list(tpl.get("steps", []) or []),
+            "expected_outcomes": scenario_data.get("expected_outcomes", []),
+        }
+        return self.create_scenario(new_scenario)
 
-        for key, value in agent_constraints.items():
-            if isinstance(value, (int, float)):
-                if value < 0:
-                    return False
-                if key == "max_debt_ratio" and value > 1.0:
-                    return False
+    # Execution and validation
+    def execute_scenario(
+        self,
+        scenario_id: str,
+        execution_params: Optional[Dict[str, Any]] = None,
+        *,
+        step_handler: (
+            Callable[[Dict[str, Any], Dict[str, Any]], Dict[str, Any]] | None
+        ) = None,
+    ) -> Dict[str, Any]:
+        """Preview a sequence, or execute it with an explicit synchronous handler.
 
-        return True
+        A preview has no measured outcomes and never counts as a successful run.
+        A failed handler stops the sequence and leaves a history record.
+        """
+        if scenario_id not in self._scenarios:
+            raise KeyError(f"Scenario '{scenario_id}' not found")
+        scenario = self._scenarios[scenario_id]
+        params = deepcopy({**scenario["parameters"], **(execution_params or {})})
+        steps = deepcopy(scenario["steps"])
+        if step_handler is None:
+            return {"status": "planned", "results": steps, "outcomes": []}
+        if not steps:
+            raise ValueError("Supply at least one scenario step")
+        results: List[Dict[str, Any]] = []
+        outcomes: List[Any] = []
+        status = "success"
+        for i, step in enumerate(steps):
+            entry: Dict[str, Any] = {
+                "step_index": i,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            try:
+                if not isinstance(step, dict):
+                    raise ValueError(f"Step {i} must be a mapping")
+                entry["name"] = step.get("name", f"Step {i}")
+                value = step_handler(step, deepcopy(params))
+                if inspect.iscoroutine(value):
+                    value.close()
+                    raise TypeError("step_handler must be synchronous")
+                if not isinstance(value, dict) or value.get("status") not in (
+                    "success",
+                    "failed",
+                ):
+                    raise ValueError(
+                        "Step result requires status 'success' or 'failed'"
+                    )
+                entry["status"] = value["status"]
+                if "outcome" in value:
+                    entry["outcome"] = deepcopy(value["outcome"])
+                    outcomes.append(entry["outcome"])
+                if value["status"] == "failed":
+                    status = "failed"
+                    entry["error"] = str(value.get("error", "Step failed"))
+            except Exception as exc:
+                status = "failed"
+                entry.update(status="error", error=str(exc))
+            results.append(entry)
+            if status == "failed":
+                break
+        record = {"status": status, "results": results, "outcomes": outcomes}
+        scenario.setdefault("execution_history", []).append(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "parameters": params,
+                **deepcopy(record),
+            }
+        )
+        return record
 
-    def _validate_multi_agent_configuration(
-        self, multi_agent_config: Dict[str, Any]
-    ) -> bool:
-        """Validates multi-agent configuration for completeness and consistency."""
-        # Check required fields
-        required_fields = ["agent_count", "agent_roles", "interaction_rules"]
-        for field in required_fields:
-            if field not in multi_agent_config:
-                return False
+    def validate_scenario(self, scenario_id: str) -> Dict[str, Any]:
+        res: Dict[str, Any] = {"valid": True, "errors": [], "warnings": []}
+        sc = self._scenarios.get(scenario_id)
+        if not sc:
+            res["valid"] = False
+            res["errors"].append("Scenario not found")
+            return res
 
-        # Validate agent count
-        agent_count = multi_agent_config["agent_count"]
-        if not isinstance(agent_count, int) or agent_count <= 0:
-            return False
+        if not sc.get("name"):
+            res["valid"] = False
+            res["errors"].append("Scenario name is required")
+        if "category" not in sc or not isinstance(sc.get("category"), str):
+            res["valid"] = False
+            res["errors"].append("Scenario category is required")
+        if "parameters" in sc and not isinstance(sc["parameters"], dict):
+            res["valid"] = False
+            res["errors"].append("Scenario parameters must be a dict")
+        if "steps" in sc and not isinstance(sc["steps"], list):
+            res["valid"] = False
+            res["errors"].append("Scenario steps must be a list")
+        if "expected_outcomes" in sc and not isinstance(sc["expected_outcomes"], list):
+            res["valid"] = False
+            res["errors"].append("Scenario expected_outcomes must be a list")
 
-        # Validate agent roles
-        agent_roles = multi_agent_config["agent_roles"]
-        if not isinstance(agent_roles, list) or len(agent_roles) != agent_count:
-            return False
+        return res
 
-        # Validate interaction rules
-        interaction_rules = multi_agent_config["interaction_rules"]
-        if not isinstance(interaction_rules, dict) or not interaction_rules:
-            return False
+    def get_scenario_execution_history(self, scenario_id: str) -> List[Dict[str, Any]]:
+        sc = self._scenarios.get(scenario_id)
+        return deepcopy(sc.get("execution_history", [])) if sc else []
 
-        return True
+    def generate_scenario_report(self, scenario_id: str) -> Dict[str, Any]:
+        """
+        Generate a simple scenario report with execution history and basic statistics.
+
+        Expected by tests:
+          - Keys: 'scenario', 'execution_history', 'statistics'
+          - statistics.total_executions: int
+          - statistics.success_rate: float in [0,1]
+        """
+        sc = self._scenarios.get(scenario_id)
+        if not sc:
+            raise KeyError(f"Scenario '{scenario_id}' not found")
+
+        history = self.get_scenario_execution_history(scenario_id)
+        total = len(history)
+        successes = sum(
+            1 for e in history if str(e.get("status", "")).lower() == "success"
+        )
+        success_rate = (successes / total) if total > 0 else 0.0
+
+        report = {
+            "scenario": {
+                "id": sc.get("id"),
+                "name": sc.get("name"),
+                "description": sc.get("description"),
+                "category": sc.get("category"),
+                "parameters": deepcopy(sc.get("parameters", {})),
+            },
+            "execution_history": history,
+            "statistics": {
+                "total_executions": total,
+                "successes": successes,
+                "failures": total - successes,
+                "success_rate": success_rate,
+            },
+        }
+        return report

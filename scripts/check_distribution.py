@@ -27,8 +27,19 @@ def probe() -> dict[str, object]:
     import fba_bench_core.benchmarking as compatibility
     import fba_bench_core.simulation_orchestrator as simulation
     import services.dashboard_api_service as dashboard
+    import scenarios.scenario_config as catalogue
+    import scenarios.scenario_engine as engine
 
-    modules = (validators, api, compatibility, simulation, dashboard, templates)
+    modules = (
+        validators,
+        api,
+        compatibility,
+        simulation,
+        dashboard,
+        templates,
+        catalogue,
+        engine,
+    )
     for module in modules:
         if not Path(module.__file__).resolve().is_relative_to(root):
             raise RuntimeError(f"{module.__name__} was imported outside this wheel")
@@ -43,6 +54,15 @@ def probe() -> dict[str, object]:
     examples = templates.example_templates().templates
     if {item.name for item in examples} != {"t2-fixed.yaml", "t2-seller.yaml"}:
         raise RuntimeError("Missing public T2 market templates in the wheel")
+    manager = catalogue.ScenarioConfigManager()
+    scenarios = [
+        item.config_data["scenario_name"]
+        for tier in range(4)
+        for item in manager.get_scenarios_by_tier(tier)
+    ]
+    if len(set(scenarios)) != 13 or len(scenarios) != len(manager.available_scenarios):
+        raise RuntimeError("Check the bundled YAML scenarios and tier mapping")
+    engine.ScenarioEngine().load_scenario("scenarios/tier_1_moderate.yaml")
     operations = [
         (method, route.path)
         for route in api.app.routes
@@ -56,6 +76,7 @@ def probe() -> dict[str, object]:
     return {
         "imports": [m.__name__ for m in modules],
         "routes": count,
+        "scenarios": len(scenarios),
         "examples": [item.name for item in examples],
         "validators": names,
     }

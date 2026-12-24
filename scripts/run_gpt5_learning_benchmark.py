@@ -1,310 +1,251 @@
-#!/usr/bin/env python3
-"""
-GPT-5 Learning Benchmark Runner
-
-- Runs sequential learning episodes on scenarios/tier_1_moderate.yaml
-- Persists episodic outcomes via learning.EpisodicLearningManager
-- Emits per-episode JSON artifacts, a metrics CSV, and a summary.json
-- Single-process, deterministic by MASTER_SEED for causal learning
-
-Usage:
-  python scripts/run_gpt5_learning_benchmark.py --config config_storage/simulations/gpt5_learning_full.yaml --episodes 12 --seed 1337
-
-Notes:
-- ScenarioEngine in this repo provides a deterministic simulation suitable for benchmarking. It does not call into external LLMs by default.
-- EpisodicLearningManager provides persistence for outcomes and strategy updates. This runner records outcomes per episode.
-"""
+"""Preview the legacy episode plan or score supplied observations. No model is called."""
 
 from __future__ import annotations
 
 import argparse
-import asyncio
 import csv
-import datetime
 import json
-import logging
-import os
+import sys
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import yaml
 
-from learning.episodic_learning import EpisodicLearningManager
+from scenarios.observations import number
 from scenarios.scenario_engine import ScenarioEngine
 
-logger = logging.getLogger("gpt5_learning_runner")
-logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(name)s - %(message)s"
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_PLAN = ROOT / "config_storage/simulations/gpt5_learning_full.yaml"
+OPTIONAL = (
+    "market_share",
+    "inventory_turnover_rate",
+    "stock_out_rate",
+    "customer_satisfaction",
+    "on_time_delivery_rate",
 )
 
 
-def _ensure_dir(p: Path) -> None:
-    p.mkdir(parents=True, exist_ok=True)
-
-
-def _load_yaml(path: Path) -> Dict[str, Any]:
-    with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
-
-
-def _derive_episodes(config: Dict[str, Any], override_episodes: Optional[int]) -> List[int]:
-    if override_episodes and override_episodes > 0:
-        return list(range(1, override_episodes + 1))
-    # Try parameter_sweep.episode list
-    eps = (config.get("parameter_sweep") or {}).get("episode")
-    if isinstance(eps, list) and all(isinstance(x, int) for x in eps):
-        return list(eps)
-    # Fallback to 12
-    return list(range(1, 12 + 1))
-
-
-def _derive_seed(config: Dict[str, Any], override_seed: Optional[int]) -> int:
-    if override_seed is not None:
-        return int(override_seed)
-    seeds = (config.get("parameter_sweep") or {}).get("seed")
-    if isinstance(seeds, list) and len(seeds) > 0 and isinstance(seeds[0], int):
-        return int(seeds[0])
-    return 0
-
-
-def _derive_results_dir(
-    base_dir_cfg: Optional[str], experiment_name: str, output_dir_override: Optional[str]
-) -> Path:
-    base = (
-        Path(output_dir_override)
-        if output_dir_override
-        else Path(base_dir_cfg or "results/gpt5_learning_full")
-    )
-    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = base / f"{experiment_name}_{timestamp}"
-    _ensure_dir(out)
-    return out
-
-
-def _extract_profit(result: Dict[str, Any]) -> float:
-    # Primary: metrics.total_profit
-    try:
-        metrics = result.get("metrics") or {}
-        val = metrics.get("total_profit", None)
-        if isinstance(val, (int, float)):
-            return float(val)
-    except Exception:
-        pass
-    # Fallback: final_state.profit or profit_target
-    try:
-        fs = result.get("final_state") or {}
-        for key in ("profit", "profit_target"):
-            v = fs.get(key)
-            if isinstance(v, (int, float)):
-                return float(v)
-    except Exception:
-        pass
-    return 0.0
-
-
-def _extract_kpis(result: Dict[str, Any]) -> Dict[str, Any]:
-    fs = result.get("final_state") or {}
-    metrics = result.get("metrics") or {}
+def read_plan(args: argparse.Namespace, engine: ScenarioEngine) -> dict[str, Any]:
+    cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("base_parameters"), dict):
+        raise ValueError("The config needs base_parameters.scenario_file")
+    source = cfg["base_parameters"].get("scenario_file")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("Specify base_parameters.scenario_file in --config")
+    # Resolve adjacent custom scenarios before the package alias.
+    local = args.config.resolve().parent / source
+    scenario = engine.load_scenario(
+        str(local) if local.is_file() else source
+    ).config_data
+    sweep = cfg.get("parameter_sweep", {})
+    if not isinstance(sweep, dict):
+        raise ValueError("parameter_sweep must be a mapping")
+    episodes: Any
+    if args.episodes is not None:
+        episodes = list(range(1, args.episodes + 1))
+    else:
+        episodes = sweep.get("episode")
+    if (
+        not isinstance(episodes, list)
+        or not episodes
+        or any(type(e) is not int or e < 1 for e in episodes)
+        or len(set(episodes)) != len(episodes)
+    ):
+        raise ValueError(
+            "Use --episodes N with N positive or specify unique positive parameter_sweep.episode IDs"
+        )
+    seeds = sweep.get("seed", [])
+    if not isinstance(seeds, list) or any(type(v) is not int for v in seeds):
+        raise ValueError("parameter_sweep.seed must be a list of integers")
+    if args.seed is not None:
+        seeds = [args.seed]
+    out = cfg.get("output", {})
+    if not isinstance(out, dict) or not isinstance(out.get("base_dir", ""), str):
+        raise ValueError("Use a path string for output.base_dir")
+    if not args.output_dir:
+        args.output_dir = Path(out.get("base_dir") or "results/gpt5_learning_full")
     return {
-        "profit": _extract_profit(result),
-        "market_share": fs.get("market_share_europe") or fs.get("market_share") or 0.0,
-        "inventory_turnover_rate": fs.get("inventory_turnover_rate", 0.0),
-        "stock_out_rate": fs.get("stock_out_rate", 0.0),
-        "customer_satisfaction": fs.get("customer_satisfaction", 0.0),
-        "on_time_delivery_rate": fs.get("on_time_delivery_rate", 0.0),
-        "success": bool(result.get("success", result.get("success_status") == "success")),
-        "composite_score": metrics.get("composite_score", result.get("composite_score")),
-        "bonus_score": metrics.get("bonus_score", result.get("bonus_score")),
-        "simulation_duration": int(
-            result.get("simulation_duration", fs.get("partnership_duration", 0))
-        ),
+        "experiment_name": str(cfg.get("experiment_name", "gpt5_learning_full")),
+        "scenario": scenario["scenario_name"],
+        "episode_ids": sorted(episodes),
+        "planned_seeds": seeds,
+        "agent_id": args.agent_id,
+        "criteria": scenario["success_criteria"],
+        "input": "A JSON array of {episode, final_state, optional seed}. Supply profit and every criterion in final_state.",
     }
 
 
-async def _persist_episode(
-    learning_mgr: EpisodicLearningManager, agent_id: str, episode_idx: int, kpis: Dict[str, Any]
-) -> None:
-    # Minimal episode data for persistence; extend as needed
-    episode_data = {
-        "episode_index": episode_idx,
-        "timestamp": datetime.datetime.now().isoformat(),
-    }
-    await learning_mgr.store_episode_experience(
-        agent_id=agent_id, episode_data=episode_data, outcomes=kpis
+def invalid_constant(value: str) -> None:
+    raise ValueError(f"Non-finite observation {value}")
+
+
+def score(
+    engine: ScenarioEngine, plan: dict[str, Any], path: Path, seed: int | None
+) -> list[dict[str, Any]]:
+    observations = json.loads(
+        path.read_text(encoding="utf-8"), parse_constant=invalid_constant
     )
-    await learning_mgr.track_learning_progress(agent_id=agent_id, metrics=kpis)
+    if not isinstance(observations, list):
+        raise ValueError("--observations needs a JSON array of episode records")
+    results = {}
+    expected = set(plan["episode_ids"])
+    for item in observations:
+        if not isinstance(item, dict) or type(item.get("episode")) is not int:
+            raise ValueError("Every record needs an integer episode ID")
+        ep = item["episode"]
+        if ep in results or ep not in expected:
+            raise ValueError(
+                f"Duplicate or unexpected episode {ep}. Check --episodes against the plan"
+            )
+        observed_seed = item.get("seed")
+        if "seed" in item and type(observed_seed) is not int:
+            raise ValueError(f"Episode {ep} needs an integer seed when supplied")
+        if seed is not None and observed_seed != seed:
+            raise ValueError(
+                f"Episode {ep} has no matching measurement for --seed {seed}"
+            )
+        if item.get("error") is not None or item.get("status", "completed") not in (
+            "completed",
+            "success",
+            "ok",
+        ):
+            raise ValueError(f"Episode {ep} needs a completed observation")
+        state = item.get("final_state")
+        if not isinstance(state, dict):
+            raise ValueError(f"Episode {ep} needs a final_state mapping")
+        try:
+            result = engine.analyze_scenario_results(state, plan["criteria"])
+            profit = number(result["metrics"]["total_profit"], "profit")
+            missing = [r["metric"] for r in result["criteria"] if r["actual"] is None]
+            if result["success"] is None:
+                raise ValueError(
+                    f"Missing measured criteria {missing}. Check the preview for the required fields"
+                )
+            optional = {
+                name: number(state[name], name) if state.get(name) is not None else None
+                for name in OPTIONAL
+            }
+            duration = item.get("simulation_duration")
+            if duration is not None and (type(duration) is not int or duration < 1):
+                raise ValueError(
+                    "simulation_duration must be a positive number of ticks"
+                )
+        except ValueError as exc:
+            raise ValueError(f"Episode {ep}: {exc}") from exc
+        kpis = {
+            "profit": profit,
+            **optional,
+            "success": int(result["success"]),
+            "composite_score": result["composite_score"],
+            "bonus_score": result["bonus_score"],
+            "simulation_duration": duration,
+        }
+        results[ep] = {
+            "episode": ep,
+            "seed": observed_seed,
+            "kpis": kpis,
+            "assessment": result,
+        }
+    if results.keys() != expected:
+        raise ValueError(
+            f"Missing episodes {sorted(expected-results.keys())}. Supply the full requested run"
+        )
+    return [results[ep] for ep in plan["episode_ids"]]
 
 
-def run_episode(
-    engine: ScenarioEngine, scenario_file: str, agents: Dict[str, Any]
-) -> Dict[str, Any]:
-    return engine.run_simulation(scenario_file, agents)
-
-
-def _write_json(path: Path, data: Any) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, default=str)
-
-
-def _append_metrics_csv(csv_path: Path, episode_idx: int, kpis: Dict[str, Any]) -> None:
-    header = [
-        "episode",
-        "profit",
-        "market_share",
-        "inventory_turnover_rate",
-        "stock_out_rate",
-        "customer_satisfaction",
-        "on_time_delivery_rate",
-        "success",
-        "composite_score",
-        "bonus_score",
-        "simulation_duration",
-    ]
-    exists = csv_path.exists()
-    with open(csv_path, "a", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        if not exists:
-            w.writerow(header)
-        row = [
-            episode_idx,
-            kpis.get("profit", 0.0),
-            kpis.get("market_share", 0.0),
-            kpis.get("inventory_turnover_rate", 0.0),
-            kpis.get("stock_out_rate", 0.0),
-            kpis.get("customer_satisfaction", 0.0),
-            kpis.get("on_time_delivery_rate", 0.0),
-            1 if kpis.get("success") else 0,
-            kpis.get("composite_score", ""),
-            kpis.get("bonus_score", ""),
-            kpis.get("simulation_duration", 0),
-        ]
-        w.writerow(row)
-
-
-def _compute_learning_deltas(series: List[float]) -> Dict[str, Any]:
-    if not series:
-        return {"start": 0.0, "end": 0.0, "delta": 0.0, "pct_change": 0.0}
-    start = float(series[0])
-    end = float(series[-1])
-    delta = end - start
-    pct = (delta / start * 100.0) if abs(start) > 1e-9 else 0.0
-    return {"start": start, "end": end, "delta": delta, "pct_change": pct}
+def persist(
+    base: Path, plan: dict[str, Any], runs: list[dict[str, Any]]
+) -> dict[str, Any]:
+    base = base.resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=base, prefix=".episode-") as folder:
+        staging = Path(folder)
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+        dest = base / f"episodes-{timestamp}"
+        summary = {
+            **plan,
+            "mode": "observations",
+            "episodes_run": len(runs),
+            "results_dir": str(dest),
+            "profit_series": [r["kpis"]["profit"] for r in runs],
+            "runs": [],
+        }
+        rows = []
+        for run in runs:
+            filename = f"run_episode_{run['episode']}.json"
+            (staging / filename).write_text(
+                json.dumps(run, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+            )
+            summary["runs"].append(
+                {k: run[k] for k in ("episode", "seed", "kpis")}
+                | {"artifact": filename}
+            )
+            rows.append({"episode": run["episode"], **run["kpis"], "seed": run["seed"]})
+        with (staging / "metrics.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(output, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        (staging / "summary.json").write_text(
+            json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        staging.rename(dest)
+    return {
+        k: summary[k] for k in ("mode", "episodes_run", "results_dir", "profit_series")
+    }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run GPT-5 Learning Benchmark (episodic)")
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--config",
-        type=str,
-        default="config_storage/simulations/gpt5_learning_full.yaml",
-        help="Path to simulation config YAML",
+        type=Path,
+        default=DEFAULT_PLAN,
+        help="Experiment YAML with a scenario_file and episode IDs",
     )
     parser.add_argument(
-        "--episodes", type=int, default=None, help="Override total number of episodes to run"
+        "--episodes",
+        type=int,
+        help="Score episodes 1 through N instead of the configured IDs",
     )
-    parser.add_argument("--seed", type=int, default=None, help="Master seed for determinism")
+    parser.add_argument("--seed", type=int, help="Require this seed on every episode")
     parser.add_argument(
-        "--output-dir", type=str, default=None, help="Override results base directory"
+        "--output-dir", type=Path, help="Base directory for a new results folder"
     )
     parser.add_argument(
-        "--agent-id",
-        type=str,
-        default="advanced_agent",
-        help="Agent ID used for episodic persistence",
+        "--agent-id", default="advanced_agent", help="Label for the supplied records"
     )
+    parser.add_argument(
+        "--observations",
+        type=Path,
+        help="JSON file of recorded episodes. Omit to preview the plan",
+    )
+    parser.add_argument("--json", action="store_true", help="Print a JSON summary")
     args = parser.parse_args()
-
-    cfg_path = Path(args.config)
-    if not cfg_path.exists():
-        logger.error(f"Config not found: {cfg_path}")
-        return 2
-
-    cfg = _load_yaml(cfg_path)
-    experiment_name = str(cfg.get("experiment_name", "gpt5_learning_full"))
-    episodes = _derive_episodes(cfg, args.episodes)
-    master_seed = _derive_seed(cfg, args.seed)
-    base_params = cfg.get("base_parameters") or {}
-    scenario_file = base_params.get("scenario_file")
-    if not scenario_file:
-        logger.error("Config missing base_parameters.scenario_file")
-        return 2
-    agents_cfg = base_params.get("agents") or {}
-    # In this repo's ScenarioEngine, the agents dict is not consumed by the engine core,
-    # but we pass it for completeness.
-    agents = agents_cfg
-
-    results_dir = _derive_results_dir(
-        (cfg.get("output") or {}).get("base_dir"), experiment_name, args.output_dir
-    )
-    _ensure_dir(results_dir)
-    logger.info(f"Results will be saved under: {results_dir}")
-
-    # Save a copy of the used config
     try:
-        with open(results_dir / "used_config.yaml", "w", encoding="utf-8") as f:
-            yaml.safe_dump(cfg, f, sort_keys=False)
-    except Exception as e:
-        logger.warning(f"Failed to persist used config: {e}")
-
-    # Initialize learning manager
-    learning_storage = (
-        (base_params.get("learning_system") or {}).get("episodic_learning") or {}
-    ).get("storage_path", "learning_data/gpt5_learning/")
-    learning_mgr = EpisodicLearningManager(storage_dir=learning_storage)
-
-    # Metrics aggregation
-    profits: List[float] = []
-    summary_runs: List[Dict[str, Any]] = []
-
-    # Single engine instance (sufficient for this deterministic engine)
-    engine = ScenarioEngine()
-
-    csv_path = results_dir / "metrics.csv"
-
-    # Run episodes sequentially
-    for ep in episodes:
-        os.environ["MASTER_SEED"] = str(int(master_seed) + int(ep))
-        logger.info(f"--- Episode {ep} (MASTER_SEED={os.environ['MASTER_SEED']}) ---")
-
-        try:
-            result = run_episode(engine, scenario_file, agents)
-        except Exception as e:
-            logger.exception(f"Episode {ep} failed: {e}")
-            # Record failure artifact
-            fail_path = results_dir / f"run_episode_{ep}.json"
-            _write_json(fail_path, {"error": str(e), "episode": ep})
-            continue
-
-        # Persist episode artifact
-        run_path = results_dir / f"run_episode_{ep}.json"
-        _write_json(run_path, result)
-
-        # Extract KPIs and track learning
-        kpis = _extract_kpis(result)
-        profits.append(kpis.get("profit", 0.0))
-        _append_metrics_csv(csv_path, ep, kpis)
-
-        # Persist learning episode (async API)
-        try:
-            asyncio.run(_persist_episode(learning_mgr, args.agent_id, ep, kpis))
-        except Exception as e:
-            logger.warning(f"Episodic persistence warning (episode {ep}): {e}")
-
-        summary_runs.append({"episode": ep, "kpis": kpis, "artifact": str(run_path)})
-
-    # Build summary
-    summary = {
-        "experiment_name": experiment_name,
-        "episodes_run": len(summary_runs),
-        "results_dir": str(results_dir),
-        "profit_series": profits,
-        "profit_deltas": _compute_learning_deltas(profits),
-        "runs": summary_runs,
-    }
-    _write_json(results_dir / "summary.json", summary)
-    logger.info(f"Summary saved to: {results_dir / 'summary.json'}")
-    logger.info(f"Profit progression: {summary['profit_deltas']}")
-
+        engine = ScenarioEngine()
+        plan = read_plan(args, engine)
+        if args.observations is None:
+            result = {"mode": "plan", **plan}
+            message = f"{len(plan['episode_ids'])} planned episodes for {plan['scenario']}. No model ran. Pass --observations to score recorded outcomes.\n{plan['input']}"
+        else:
+            runs = score(engine, plan, args.observations, args.seed)
+            result = persist(args.output_dir, plan, runs)
+            message = f"Scored {len(runs)} supplied episodes. Results in {result['results_dir']}"
+        print(json.dumps(result, allow_nan=False) if args.json else message)
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        print(
+            (
+                json.dumps({"error": str(exc)})
+                if args.json
+                else f"Cannot score episodes. {exc}"
+            ),
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

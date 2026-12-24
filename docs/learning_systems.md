@@ -1,36 +1,22 @@
-# Learning & Analysis Tooling
+# Memory and episode analysis
 
-## Overview
+Two questions have different tests. Can a store return a receipt after time has passed? Do the supplied results change across episodes?
 
-This repo includes learning-related modules that support research workflows (ablations, curricula, and post-run analysis). They are not necessarily “always-on” in every runtime path, but they exist as first-class components for experiments.
+## Test delayed retrieval
 
-Key directories:
-- Learning algorithms: `src/learning/`
-- Outcome analysis service: `src/services/outcome_analysis_service.py`
-- Benchmark analysis scripts: `src/benchmarking/integration/analyze_gpt5_learning.py`
-- Data output folders (run artifacts): `learning_data/`, `metrics/`, `results/`, `public_results/`
+Run `poetry run python scripts/recall_probe.py --check` to replay 240 synthetic trials. Five conditions cover delays of 1 to 48 simulated hours. A fresh actor and store start every trial, so this measures retention within a trial. The [memory experiment](cognitive_memory.md) describes the controls and results.
 
-## Learning Modules
+## Compare recorded episodes
 
-Files in `src/learning/` include:
-- `curriculum_learning.py`
-- `episodic_learning.py`
-- `meta_learning.py`
-- `reinforcement_learning.py`
+Follow [the three-episode example](scenarios_system.md) to score supplied outcomes and inspect each criterion. The [analysis script](../src/benchmarking/integration/analyze_gpt5_learning.py) reports the success rate, profit series and slope. If market share or satisfaction is missing it gives the observation count for that metric. An increase in profit can come from a different market, a different policy or chance.
 
-These modules provide scaffolding for:
-- running repeated episodes against scenarios
-- adapting difficulty or event distributions over time
-- evaluating improvements across runs
+To study learning, record the state that carries across episodes. Compare against a reset condition on matched market seeds. Keep the scoring rule fixed and account for failed runs. The offline example deliberately supplies its observations and makes no inference about learning.
 
-## Outcome Analysis
+## Code map
 
-`src/services/outcome_analysis_service.py` is the bridge between raw simulation events and higher-level “what happened” summaries suitable for:
-- dashboards
-- post-run reports
-- generating training signals
+- [Episodic learning](../src/learning/episodic_learning.py) stores episode experience.
+- [Curriculum learning](../src/learning/curriculum_learning.py) implements task progression.
+- [Meta-learning](../src/learning/meta_learning.py) and [reinforcement learning](../src/learning/reinforcement_learning.py) contain separate experimental components.
+- [Outcome analysis](../src/services/outcome_analysis_service.py) summarizes simulation events.
 
-## Notes On Integration
-
-Some learning workflows are run via scripts and benchmarking pipelines rather than the default API demo loop. Treat these modules as an experiment layer unless you explicitly wire them into your production runner.
-
+These components require explicit integration into a runner. Selecting an episode count in the offline replay does not train an agent.

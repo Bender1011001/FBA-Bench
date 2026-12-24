@@ -1,6 +1,7 @@
-# GPT-5 Learning Full Simulation Config
+# Offline replay reads the scenario, plan and output directory.
+# It scores supplied observations without calling a model or updating memory.
 experiment_name: gpt5_learning_full
-description: "GPT-5 episodic learning benchmark on Tier 1 Moderate (12 episodes, single-threaded recommended)"
+description: "Twelve-episode Tier 1 observation plan for the legacy GPT-5 experiment"
 
 base_parameters:
   scenario_file: scenarios/tier_1_moderate.yaml

@@ -4,7 +4,6 @@ scenario_name: ClearML_SmokeTest
 scenario_type: single_agent
 difficulty_tier: 0
 expected_duration: 10
-deterministic_profit_shaping: true
 
 success_criteria:
   profit_target_min: 100.0

@@ -1,6 +1,7 @@
 import logging
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from scenarios.dynamic_generator import DynamicScenarioGenerator
@@ -31,11 +32,13 @@ class ScenarioConfigManager:
     and provides integration hooks for simulation systems.
     """
 
-    def __init__(self, scenario_base_path: str = "scenarios/"):
+    def __init__(self, scenario_base_path: Optional[str] = None):
+        if scenario_base_path is None:
+            scenario_base_path = str(Path(__file__).resolve().parent)
         self.scenario_base_path = scenario_base_path
         self.business_types_path = os.path.join(scenario_base_path, "business_types")
         self.multi_agent_path = os.path.join(scenario_base_path, "multi_agent")
-        self.dynamic_generator = DynamicScenarioGenerator()
+        self.dynamic_generator = DynamicScenarioGenerator(self.business_types_path)
         self._load_all_scenario_metadata()
         self.default_tier_configs = {
             0: os.path.join(scenario_base_path, "tier_0_baseline.yaml"),
@@ -43,11 +46,8 @@ class ScenarioConfigManager:
             2: os.path.join(scenario_base_path, "tier_2_advanced.yaml"),
             3: os.path.join(scenario_base_path, "tier_3_expert.yaml"),
         }
-        logging.basicConfig(
-            level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
-        )
 
-    def _load_all_scenario_metadata(self):
+    def _load_all_scenario_metadata(self) -> None:
         """
         Loads metadata for all available scenarios by scanning directories.
         """
@@ -101,20 +101,9 @@ class ScenarioConfigManager:
         tier_scenarios = []
         loaded_paths: Set[str] = set()
 
-        # First, check default tier configs
-        if tier in self.default_tier_configs:
-            path = self.default_tier_configs[tier]
-            if os.path.exists(path):
-                try:
-                    config = ScenarioConfig.from_yaml(path)
-                    tier_scenarios.append(config)
-                    loaded_paths.add(os.path.abspath(path))
-                except Exception as e:
-                    logging.warning(f"Could not load default tier {tier} scenario: {e}")
-
-        # Then, scan all available scenarios to find those matching the tier
-        # Fix #83: Use path deduplication to avoid loading same scenario twice
-        for name, filepath in self.available_scenarios.items():
+        # Tier names vary between bundled files and custom catalogues.
+        # Use declared values, never filenames, to determine membership.
+        for name, filepath in sorted(self.available_scenarios.items()):
             abs_path = os.path.abspath(filepath)
             if abs_path in loaded_paths:
                 continue
@@ -124,8 +113,8 @@ class ScenarioConfigManager:
                 if config.config_data.get("difficulty_tier") == tier:
                     tier_scenarios.append(config)
                     loaded_paths.add(abs_path)
-            except Exception as e:
-                logging.warning(f"Could not load metadata for '{name}': {e}")
+            except (OSError, ValueError) as e:
+                raise ValueError(f"Invalid scenario {name!r}: {e}") from e
 
         if not tier_scenarios:
             logging.info(f"No scenarios found for tier {tier}.")
@@ -161,7 +150,7 @@ class ScenarioConfigManager:
                 "agent_constraints", {}
             ).get("initial_capital", 100000),
             "has_multi_agent": "multi_agent_config" in scenario_config.config_data
-            and scenario_config.config_data["multi_agent_config"].get("num_agents", 0)
+            and len(scenario_config.config_data["multi_agent_config"]["agent_roles"])
             > 1,
             "information_asymmetry_present": scenario_config.config_data.get(
                 "agent_constraints", {}
@@ -204,15 +193,14 @@ class ScenarioConfigManager:
                 f"Base template '{base_template_name}' not found for dynamic generation."
             )
 
-        generated_scenario = self.dynamic_generator.generate_scenario(
-            base_template_name, randomization_config
+        generated_scenario = self.dynamic_generator.generate_from_file(
+            Path(template_filepath), randomization_config
         )
 
         if target_tier is not None:
             logging.info(
                 f"Scaling dynamically generated scenario to Tier {target_tier}..."
             )
-            # Confirms existence of method per issue 31/32 checks
             generated_scenario = self.dynamic_generator.scale_difficulty(
                 generated_scenario, target_tier
             )

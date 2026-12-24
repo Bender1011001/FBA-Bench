@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 from enum import Enum
+from .observations import number, validate
 from typing import Any, Dict, List, Optional
 
 
@@ -22,15 +23,15 @@ class GenerationConfig:
     tier: int  # 0..3
     template: ScenarioTemplate = ScenarioTemplate.BASIC
     seed: Optional[int] = 42
-    expected_duration: int = 10
+    expected_duration: Optional[int] = None
     # knobs to shape markets
-    market_volatility: float = 0.1
-    competition_level: float = 0.1
+    market_volatility: Optional[float] = None
+    competition_level: Optional[float] = None
     # external events
-    num_events: int = 2
+    num_events: Optional[int] = None
     # business parameters
     categories: List[str] = field(default_factory=lambda: ["general"])
-    supply_chain_complexity: str = "low"
+    supply_chain_complexity: Optional[str] = None
 
 
 class ScenarioGenerator:
@@ -47,7 +48,7 @@ class ScenarioGenerator:
 
     def _template_defaults(self, cfg: GenerationConfig) -> Dict[str, Any]:
         # Map template to reasonable defaults, overridden by cfg
-        mapping = {
+        mapping: Dict[ScenarioTemplate, Dict[str, Any]] = {
             ScenarioTemplate.BASIC: {
                 "duration": 5,
                 "volatility": 0.05,
@@ -77,26 +78,33 @@ class ScenarioGenerator:
                 "supply_complexity": "very_high",
             },
         }
-        base = mapping.get(cfg.template, mapping[ScenarioTemplate.BASIC])
+        if not isinstance(cfg.template, ScenarioTemplate):
+            raise ValueError("template must be a ScenarioTemplate")
+        base = mapping[cfg.template]
         return {
-            "expected_duration": cfg.expected_duration or base["duration"],
-            "market_volatility": max(cfg.market_volatility, base["volatility"]),
-            "competition_level": max(cfg.competition_level, base["competition"]),
-            "num_events": max(cfg.num_events, base["events"]),
-            "supply_chain_complexity": cfg.supply_chain_complexity
-            or base["supply_complexity"],
+            field_name: (
+                base[key]
+                if getattr(cfg, field_name) is None
+                else getattr(cfg, field_name)
+            )
+            for field_name, key in (
+                ("expected_duration", "duration"),
+                ("market_volatility", "volatility"),
+                ("competition_level", "competition"),
+                ("num_events", "events"),
+                ("supply_chain_complexity", "supply_complexity"),
+            )
         }
 
     def _make_events(
-        self, cfg: GenerationConfig, rng: random.Random, count: int
+        self, horizon: int, rng: random.Random, count: int
     ) -> List[Dict[str, Any]]:
         events: List[Dict[str, Any]] = []
         for i in range(count):
             events.append(
                 {
                     "name": f"AutoEvent_{i+1}",
-                    "tick": 1
-                    + rng.randint(1, max(2, int(0.8 * (cfg.expected_duration or 10)))),
+                    "tick": rng.randint(1, horizon),
                     "type": rng.choice(
                         ["market_event", "demand_spike", "fee_hike", "supplier_delay"]
                     ),
@@ -114,7 +122,15 @@ class ScenarioGenerator:
         """
         rng = self._rng(cfg)
         defaults = self._template_defaults(cfg)
-        categories = cfg.categories or ["general"]
+        if type(cfg.tier) is not int or not 0 <= cfg.tier <= 3:
+            raise ValueError("tier must be 0–3")
+        for key, lower in (("expected_duration", 1), ("num_events", 0)):
+            if type(defaults[key]) is not int or defaults[key] < lower:
+                raise ValueError(f"{key} must be an integer >= {lower}")
+        for key in ("competition_level", "market_volatility"):
+            if number(defaults[key], key) < 0:
+                raise ValueError(f"{key} must be nonnegative")
+        categories = list(cfg.categories) or ["general"]
 
         scenario: Dict[str, Any] = {
             "scenario_name": f"Generated T{cfg.tier} {cfg.template.value.capitalize()}",
@@ -130,7 +146,9 @@ class ScenarioGenerator:
                 "market_volatility": float(defaults["market_volatility"]),
                 "competition_level": float(defaults["competition_level"]),
             },
-            "external_events": self._make_events(cfg, rng, int(defaults["num_events"])),
+            "external_events": self._make_events(
+                defaults["expected_duration"], rng, defaults["num_events"]
+            ),
             "agent_constraints": {
                 "initial_capital": int(10000 * (1 + 0.25 * cfg.tier)),
                 "max_debt_ratio": 0.75 if cfg.tier < 3 else 0.6,
@@ -140,6 +158,7 @@ class ScenarioGenerator:
                 "supply_chain_complexity": defaults["supply_chain_complexity"],
             },
         }
+        validate(scenario)
         return scenario
 
     @staticmethod
@@ -152,7 +171,12 @@ class ScenarioGenerator:
         """
         Convenience method to generate N scenarios for a tier.
         """
-        gen = ScenarioGenerator(default_seed=seed or 42)
+        if type(count) is not int or count < 0:
+            raise ValueError("count must be a nonnegative integer")
+        if type(tier) is not int or not 0 <= tier <= 3:
+            raise ValueError("tier must be 0–3")
+        first_seed = 42 if seed is None else seed
+        gen = ScenarioGenerator(default_seed=first_seed)
         scenarios: List[Dict[str, Any]] = []
         # pick template progression if not provided
         tmap = {
@@ -162,11 +186,11 @@ class ScenarioGenerator:
             3: ScenarioTemplate.EXPERT,
         }
         base_template = template or tmap.get(int(tier), ScenarioTemplate.BASIC)
-        for i in range(max(1, int(count))):
+        for i in range(count):
             cfg = GenerationConfig(
                 tier=int(tier),
                 template=base_template,
-                seed=(seed + i) if isinstance(seed, int) else None,
+                seed=first_seed + i,
                 expected_duration=10 + 2 * int(tier),
                 market_volatility=0.05 + 0.1 * int(tier),
                 competition_level=0.1 + 0.15 * int(tier),

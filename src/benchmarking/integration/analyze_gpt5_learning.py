@@ -1,276 +1,204 @@
-#!/usr/bin/env python3
-"""
-Analyze GPT-5 Learning Benchmark results.
-
-- Reads a results directory produced by either:
-  - scripts/run_gpt5_learning_benchmark.py
-  - experiment_cli.py run config_storage/simulations/gpt5_learning_full.yaml --parallel 1
-
-- Produces:
-  - analysis_report.json (key stats and learning deltas)
-  - metrics_enhanced.csv (metrics.csv + derived columns)
-  - Prints a concise console summary
-
-Usage:
-  python benchmarking/integration/analyze_gpt5_learning.py --results-dir results/gpt5_learning_full/gpt5_learning_full_YYYYmmdd-HHMMSS
-  python benchmarking/integration/analyze_gpt5_learning.py  # auto-detects latest under results/gpt5_learning_full/
-"""
+"""Describe recorded episodes. A trend alone cannot establish learning or model identity."""
 
 from __future__ import annotations
 
 import argparse
 import csv
 import json
+import math
 import statistics
+import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
+OPTIONAL = (
+    "market_share",
+    "inventory_turnover_rate",
+    "stock_out_rate",
+    "customer_satisfaction",
+    "on_time_delivery_rate",
+    "composite_score",
+    "bonus_score",
+)
 
 
-def _find_latest_results(
-    base_root: Path = Path("results/gpt5_learning_full"),
-) -> Optional[Path]:
-    if not base_root.exists():
-        return None
-    dirs = [p for p in base_root.iterdir() if p.is_dir()]
-    if not dirs:
-        return None
-    dirs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return dirs[0]
-
-
-def _read_summary(results_dir: Path) -> Dict[str, Any]:
-    summary_path = results_dir / "summary.json"
-    if summary_path.exists():
-        try:
-            return json.loads(summary_path.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {}
-
-
-def _read_metrics_csv(results_dir: Path) -> Tuple[List[str], List[Dict[str, Any]]]:
-    csv_path = results_dir / "metrics.csv"
-    if not csv_path.exists():
-        return [], []
-    rows: List[Dict[str, Any]] = []
-    with open(csv_path, encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        header = reader.fieldnames or []
-        for r in reader:
-            rows.append(r)
-    return header, rows
-
-
-def _to_float(v: Any, default: float = 0.0) -> float:
-    try:
-        if v is None or v == "":
-            return default
-        return float(v)
-    except Exception:
-        return default
-
-
-def _compute_slope(y: List[float]) -> float:
-    """
-    Compute a simple slope via least squares: slope of y over x (episodes 1..n).
-    Return 0.0 if insufficient data.
-    """
-    n = len(y)
-    if n < 2:
-        return 0.0
-    x = list(range(1, n + 1))
-    mean_x = statistics.mean(x)
-    mean_y = statistics.mean(y)
-    num = sum((xi - mean_x) * (yi - mean_y) for xi, yi in zip(x, y))
-    den = sum((xi - mean_x) ** 2 for xi in x)
-    return num / den if den != 0 else 0.0
-
-
-def _monotonicity_score(series: List[float]) -> float:
-    """
-    Returns ratio in [0,1] measuring how often series is non-decreasing step-to-step.
-    """
-    if len(series) < 2:
-        return 1.0
-    ups = 0
-    total = 0
-    for a, b in zip(series[:-1], series[1:]):
-        if b >= a:
-            ups += 1
-        total += 1
-    return ups / total if total > 0 else 1.0
-
-
-def _success_rate(rows: List[Dict[str, Any]]) -> float:
-    if not rows:
-        return 0.0
-    success_count = 0
-    for r in rows:
-        v = r.get("success")
-        try:
-            # success column is 1/0 in writer
-            success_count += 1 if int(v) == 1 else 0
-        except Exception:
-            pass
-    return success_count / len(rows)
-
-
-def _enhance_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    enhanced: List[Dict[str, Any]] = []
-    for r in rows:
-        e = dict(r)
-        e["profit"] = _to_float(r.get("profit"))
-        e["market_share"] = _to_float(r.get("market_share"))
-        e["inventory_turnover_rate"] = _to_float(r.get("inventory_turnover_rate"))
-        e["stock_out_rate"] = _to_float(r.get("stock_out_rate"))
-        e["customer_satisfaction"] = _to_float(r.get("customer_satisfaction"))
-        e["on_time_delivery_rate"] = _to_float(r.get("on_time_delivery_rate"))
-        e["simulation_duration"] = int(_to_float(r.get("simulation_duration")))
-        try:
-            e["episode"] = int(r.get("episode", "0"))
-        except Exception:
-            e["episode"] = 0
-        enhanced.append(e)
-    enhanced.sort(key=lambda r: r.get("episode", 0))
-    return enhanced
-
-
-def _write_enhanced_csv(
-    results_dir: Path, header: List[str], rows: List[Dict[str, Any]]
-) -> None:
-    out_path = results_dir / "metrics_enhanced.csv"
-    # Merge existing header with normalized fields
-    base = [
-        "episode",
-        "profit",
-        "market_share",
-        "inventory_turnover_rate",
-        "stock_out_rate",
-        "customer_satisfaction",
-        "on_time_delivery_rate",
-        "success",
-        "composite_score",
-        "bonus_score",
-        "simulation_duration",
+def _find_latest_results(base_root: Path = Path("results/gpt5_learning_full")) -> Path:
+    paths = [
+        p for p in base_root.glob("*/metrics.csv") if not p.parent.name.startswith(".")
     ]
-    # Preserve any additional columns not in base
-    extra = [h for h in (header or []) if h not in base]
-    final_header = base + extra
-    with open(out_path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=final_header)
-        w.writeheader()
-        for r in rows:
-            row = {h: r.get(h, "") for h in final_header}
-            w.writerow(row)
+    if not paths:
+        raise ValueError(
+            "No metrics.csv found. Specify --results-dir with a recorded run"
+        )
+    return max(paths, key=lambda p: p.stat().st_mtime_ns).parent
 
 
-def analyze(results_dir: Path) -> Dict[str, Any]:
-    summary = _read_summary(results_dir)
-    header, raw_rows = _read_metrics_csv(results_dir)
-    rows = _enhance_rows(raw_rows)
+def _numeric(raw: str, name: str, episode: int) -> float:
+    try:
+        value = float(raw)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"Episode {episode} needs a numeric {name}") from exc
+    if not math.isfinite(value):
+        raise ValueError(f"Episode {episode} needs a finite {name}")
+    return value
 
-    series_profit = [r["profit"] for r in rows]
-    series_market_share = [r["market_share"] for r in rows]
-    series_csat = [r["customer_satisfaction"] for r in rows]
 
-    slope_profit = _compute_slope(series_profit)
-    slope_market_share = _compute_slope(series_market_share)
-    slope_csat = _compute_slope(series_csat)
+def _rows(folder: Path) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    ids: set[int] = set()
+    with (folder / "metrics.csv").open(newline="", encoding="utf-8-sig") as data:
+        reader = csv.DictReader(data, strict=True)
+        header = reader.fieldnames or []
+        if len(header) != len(set(header)) or not {
+            "episode",
+            "profit",
+            "success",
+        }.issubset(header):
+            raise ValueError(
+                "metrics.csv needs unique columns including episode, profit and success"
+            )
+        for raw in reader:
+            if None in raw or None in raw.values():
+                raise ValueError(
+                    f"Check column count at line {reader.line_num} of metrics.csv"
+                )
+            record: dict[str, Any] = dict(raw)
+            try:
+                ep = int(raw["episode"])
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid episode ID on line {reader.line_num}"
+                ) from exc
+            if ep < 1 or ep in ids:
+                raise ValueError(f"Duplicate or invalid episode {ep}")
+            ids.add(ep)
+            record["episode"] = ep
+            if raw["success"] not in ("0", "1"):
+                raise ValueError(f"Episode {ep} needs a success value of 0 or 1")
+            record["success"] = int(raw["success"])
+            record["profit"] = _numeric(raw["profit"], "profit", ep)
+            for field in OPTIONAL:
+                if field in raw:
+                    record[field] = (
+                        _numeric(raw[field], field, ep) if raw[field].strip() else None
+                    )
+            if raw.get("simulation_duration", "").strip():
+                ticks = int(raw["simulation_duration"])
+                if ticks <= 0:
+                    raise ValueError(
+                        f"Episode {ep} needs a positive simulation_duration"
+                    )
+                record["simulation_duration"] = ticks
+            result.append(record)
+    if not result:
+        raise ValueError("metrics.csv contains no episode observations")
+    return sorted(result, key=lambda row: row["episode"])
 
-    mono_profit = _monotonicity_score(series_profit)
-    succ_rate = _success_rate(rows)
 
-    start_profit = series_profit[0] if series_profit else 0.0
-    end_profit = series_profit[-1] if series_profit else 0.0
-    delta_profit = end_profit - start_profit
-    pct_profit = (
-        (delta_profit / start_profit * 100.0) if abs(start_profit) > 1e-9 else 0.0
-    )
+def _trend(rows: list[dict[str, Any]], field: str) -> dict[str, Any]:
+    observations = [(r["episode"], r[field]) for r in rows if r.get(field) is not None]
+    slope = None
+    if len(observations) >= 2:
+        xs, ys = zip(*observations)
+        center = statistics.mean(xs)
+        average = statistics.mean(ys)
+        slope = math.fsum(
+            (x - center) * (y - average) for x, y in observations
+        ) / math.fsum((x - center) ** 2 for x in xs)
+    return {
+        "slope": slope,
+        "end": rows[-1].get(field),
+        "observations": len(observations),
+    }
 
-    # Compute basic stats
-    mean_profit = statistics.mean(series_profit) if series_profit else 0.0
-    median_profit = statistics.median(series_profit) if series_profit else 0.0
-    best_ep = max(rows, key=lambda r: r["profit"])["episode"] if rows else None
-    worst_ep = min(rows, key=lambda r: r["profit"])["episode"] if rows else None
 
+def analyze(results_dir: Path) -> dict[str, Any]:
+    rows = _rows(results_dir)
+    episodes = [r["episode"] for r in rows]
+    summary_path = results_dir / "summary.json"
+    if summary_path.is_file():
+        meta = json.loads(summary_path.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict):
+            raise ValueError("summary.json must be a mapping")
+        count = meta.get("episodes_run")
+        if type(count) is not int or count != len(rows):
+            raise ValueError("summary.json episodes_run does not match metrics.csv")
+        if "episode_ids" in meta and meta["episode_ids"] != episodes:
+            raise ValueError("summary.json episode_ids do not match metrics.csv")
+        if "profit_series" in meta and meta["profit_series"] != [
+            r["profit"] for r in rows
+        ]:
+            raise ValueError("summary.json profit_series does not match metrics.csv")
+    series = [r["profit"] for r in rows]
+    delta = series[-1] - series[0]
+    changes = len(series) - 1
     report = {
         "results_dir": str(results_dir),
         "episodes": len(rows),
-        "success_rate": succ_rate,
+        "episode_ids": episodes,
+        "success_rate": statistics.mean(r["success"] for r in rows),
         "profit": {
-            "start": start_profit,
-            "end": end_profit,
-            "delta": delta_profit,
-            "pct_change": pct_profit,
-            "mean": mean_profit,
-            "median": median_profit,
-            "slope": slope_profit,
-            "monotonicity": mono_profit,
-            "best_episode": best_ep,
-            "worst_episode": worst_ep,
-            "series": series_profit,
+            **_trend(rows, "profit"),
+            "start": series[0],
+            "delta": delta,
+            "pct_change": delta * 100 / series[0] if series[0] > 0 else None,
+            "mean": statistics.mean(series),
+            "median": statistics.median(series),
+            "monotonicity": (
+                sum(b >= a for a, b in zip(series, series[1:])) / changes
+                if changes
+                else None
+            ),
+            "best_episode": episodes[series.index(max(series))],
+            "worst_episode": episodes[series.index(min(series))],
+            "series": series,
         },
-        "market_share": {
-            "slope": slope_market_share,
-            "end": series_market_share[-1] if series_market_share else 0.0,
-        },
-        "customer_satisfaction": {
-            "slope": slope_csat,
-            "end": series_csat[-1] if series_csat else 0.0,
-        },
-        "summary_present": bool(summary),
+        "market_share": _trend(rows, "market_share"),
+        "customer_satisfaction": _trend(rows, "customer_satisfaction"),
+        "summary_present": summary_path.is_file(),
+        "interpretation": "Descriptive statistics on supplied episodes. The data alone cannot establish learning.",
     }
-
-    # Write enhanced CSV
-    _write_enhanced_csv(results_dir, header, rows)
-
-    # Write JSON report
-    out_json = results_dir / "analysis_report.json"
-    out_json.write_text(json.dumps(report, indent=2), encoding="utf-8")
-
+    rendered = json.dumps(report, indent=2, allow_nan=False)
+    with (results_dir / "metrics_enhanced.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as out:
+        writer = csv.DictWriter(out, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    (results_dir / "analysis_report.json").write_text(rendered + "\n", encoding="utf-8")
     return report
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Analyze GPT-5 Learning Benchmark results")
-    ap.add_argument(
-        "--results-dir", type=str, default=None, help="Path to a results directory"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        help="Folder with metrics.csv. Defaults to the latest recorded run",
     )
-    args = ap.parse_args()
-
-    if args.results_dir:
-        rdir = Path(args.results_dir)
-        if not rdir.exists():
-            print(f"[ERROR] Results directory not found: {rdir}")
-            return 2
-    else:
-        latest = _find_latest_results()
-        if not latest:
-            print("[ERROR] No results found under results/gpt5_learning_full/")
-            return 2
-        rdir = latest
-
-    report = analyze(rdir)
-
-    # Console summary
-    print("=== GPT-5 Learning Benchmark Analysis ===")
-    print(f"Results Dir        : {report['results_dir']}")
-    print(f"Episodes           : {report['episodes']}")
-    print(f"Success Rate       : {report['success_rate']:.2%}")
-    print(
-        f"Profit Start/End   : {report['profit']['start']:.2f} -> {report['profit']['end']:.2f}"
-    )
-    print(
-        f"Profit Δ / %       : {report['profit']['delta']:.2f} / {report['profit']['pct_change']:.2f}%"
-    )
-    print(f"Profit Slope       : {report['profit']['slope']:.4f}")
-    print(f"Profit Monotonic   : {report['profit']['monotonicity']:.2f}")
-    print(
-        f"Best/Worst Episode : {report['profit']['best_episode']} / {report['profit']['worst_episode']}"
-    )
-    print("Artifacts:")
-    print(" - analysis_report.json")
-    print(" - metrics_enhanced.csv")
+    parser.add_argument("--json", action="store_true", help="Print a JSON summary")
+    args = parser.parse_args()
+    try:
+        folder = args.results_dir or _find_latest_results()
+        report = analyze(folder)
+        if args.json:
+            print(json.dumps(report, allow_nan=False))
+        else:
+            print(
+                f"{report['episodes']} observations. Success rate {report['success_rate']:.1%}. Profit change {report['profit']['delta']:+.2f}."
+            )
+            print(report["interpretation"])
+            print(folder / "analysis_report.json")
+    except (OSError, ValueError, OverflowError, csv.Error) as exc:
+        print(
+            (
+                json.dumps({"error": str(exc)})
+                if args.json
+                else f"Cannot summarize episodes. {exc}"
+            ),
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

@@ -1,0 +1,32 @@
+[
+  {
+    "episode": 1,
+    "seed": 1337,
+    "final_state": {
+      "profit": 4999,
+      "inventory_turnover_rate": 4,
+      "customer_satisfaction": 0.75,
+      "on_time_delivery_rate": 0.9
+    }
+  },
+  {
+    "episode": 2,
+    "seed": 1337,
+    "final_state": {
+      "profit": 5000,
+      "inventory_turnover_rate": 4,
+      "customer_satisfaction": 0.75,
+      "on_time_delivery_rate": 0.9
+    }
+  },
+  {
+    "episode": 3,
+    "seed": 1337,
+    "final_state": {
+      "profit": 5001,
+      "inventory_turnover_rate": 4,
+      "customer_satisfaction": 0.7,
+      "on_time_delivery_rate": 0.9
+    }
+  }
+]
