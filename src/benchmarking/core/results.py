@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from .observations import numeric_metrics
+
 
 @dataclass
 class MetricResult:
@@ -57,6 +59,25 @@ class AgentRunResult:
     metrics: List[MetricResult] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     success: bool = True
+    observations: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_observations(
+        cls, *, metrics: Dict[str, Any], end_time: datetime, **fields: Any
+    ) -> "AgentRunResult":
+        """Separate numeric metrics from flags, formatted values and missing data."""
+        values = []
+        observations = {}
+        for name, value in numeric_metrics(metrics).items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                values.append(
+                    MetricResult(name=name, value=value, unit="", timestamp=end_time)
+                )
+            else:
+                observations[name] = value
+        return cls(
+            metrics=values, end_time=end_time, observations=observations, **fields
+        )
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert AgentRunResult to dictionary."""
@@ -68,6 +89,7 @@ class AgentRunResult:
             "end_time": self.end_time.isoformat(),
             "duration_seconds": self.duration_seconds,
             "metrics": [metric.to_dict() for metric in self.metrics],
+            **({"observations": self.observations} if self.observations else {}),
             "errors": self.errors,
             "success": self.success,
         }
@@ -86,6 +108,7 @@ class AgentRunResult:
                 MetricResult.from_dict(metric_data)
                 for metric_data in data.get("metrics", [])
             ],
+            observations=dict(data.get("observations", {})),
             errors=data.get("errors", []),
             success=data.get("success", True),
         )
@@ -145,8 +168,10 @@ class ScenarioResult:
         aggregate_metrics = {}
 
         # Group metrics by name
-        metric_groups = {}
+        metric_groups: Dict[str, List[float]] = {}
         for agent_result in self.agent_results:
+            if not agent_result.success:
+                continue
             for metric in agent_result.metrics:
                 if metric.name not in metric_groups:
                     metric_groups[metric.name] = []
@@ -244,7 +269,7 @@ class BenchmarkResult:
 
     def calculate_summary_statistics(self) -> Dict[str, Any]:
         """Calculate summary statistics for the entire benchmark."""
-        summary = {
+        summary: Dict[str, Any] = {
             "total_scenarios": len(self.scenario_results),
             "total_agent_runs": sum(
                 len(scenario_result.agent_results)
@@ -272,7 +297,7 @@ class BenchmarkResult:
                     summary["failed_runs"] += 1
 
         # Calculate agent performance summary
-        agent_performance = {}
+        agent_performance: Dict[str, Dict[str, Any]] = {}
         for scenario_result in self.scenario_results:
             for agent_result in scenario_result.agent_results:
                 agent_id = agent_result.agent_id
@@ -290,8 +315,9 @@ class BenchmarkResult:
                     agent_performance[agent_id]["successful_runs"] += 1
                 else:
                     agent_performance[agent_id]["failed_runs"] += 1
+                    continue
 
-                # Aggregate metrics
+                # Aggregate measurements from successful runs
                 for metric in agent_result.metrics:
                     if metric.name not in agent_performance[agent_id]["metrics"]:
                         agent_performance[agent_id]["metrics"][metric.name] = []

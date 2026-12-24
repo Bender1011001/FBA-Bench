@@ -220,6 +220,7 @@ class InMemoryEventBus(EventBus):
             try:
                 while not q.empty():
                     q.get_nowait()
+                    q.task_done()
             except (RuntimeError, AttributeError):
                 pass
 
@@ -488,19 +489,44 @@ class InMemoryEventBus(EventBus):
         self._recorded.append({"event_type": event_type, "timestamp": ts, "data": data})
         return handlers
 
+    async def wait_until_idle(self) -> None:
+        """Wait for current deliveries and events published by their handlers.
+
+        Call between simulation steps on the owning event loop. The caller
+        controls the timeout. Cancelling a wait never cancels the handlers.
+        """
+        if asyncio.current_task() in self._handler_tasks:
+            raise RuntimeError("An event handler cannot wait for its own delivery")
+        loop = asyncio.get_running_loop()
+        queue = self._queue
+        while queue is not None:
+            if self._loop is not loop or self._queue is not queue:
+                raise RuntimeError("Wait for delivery on the bus's current event loop")
+            await queue.join()
+            pending = {
+                t for t in self._handler_tasks if t.get_loop() is loop and not t.done()
+            }
+            if pending:
+                await asyncio.wait(pending)
+            elif queue.empty():
+                return
+
     async def _runner(self, queue: asyncio.Queue[Tuple[Any, str, str]]) -> None:
         """Drain one loop's queue until its stop sentinel, retaining task ownership."""
         while True:
             event, event_type, ts = await queue.get()
-            if event is self._STOP:
-                return
-            for handler in self._prepare_delivery(event, event_type, ts):
-                task = asyncio.create_task(
-                    self._safe_invoke(handler, event),
-                    name=f"EventHandler[{event_type}]",
-                )
-                self._handler_tasks.add(task)
-                task.add_done_callback(self._handler_tasks.discard)
+            try:
+                if event is self._STOP:
+                    return
+                for handler in self._prepare_delivery(event, event_type, ts):
+                    task = asyncio.create_task(
+                        self._safe_invoke(handler, event),
+                        name=f"EventHandler[{event_type}]",
+                    )
+                    self._handler_tasks.add(task)
+                    task.add_done_callback(self._handler_tasks.discard)
+            finally:
+                queue.task_done()
 
     def _matching_handlers(self, event: Any, event_type: str) -> List[Handler]:
         matched: List[Handler] = []

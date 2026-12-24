@@ -287,7 +287,7 @@ def documentation_page() -> str:
                 {"name": "Services Catalog", "file": "services_catalog.md"},
                 {"name": "Market Dynamics", "file": "market_dynamics.md"},
                 {"name": "Scenario replay and scoring", "file": "scenarios_system.md"},
-                {"name": "Benchmarking System", "file": "benchmarking_system.md"},
+                {"name": "Checking a benchmark result", "file": "benchmarking_system.md"},
                 {"name": "Metrics Suite", "file": "metrics_suite.md"},
                 {"name": "Budget Constraints", "file": "budget_constraints.md"},
                 {"name": "Reproducibility", "file": "reproducibility.md"},

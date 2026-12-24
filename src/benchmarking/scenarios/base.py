@@ -7,13 +7,14 @@ dataclass for configuring scenarios.
 """
 
 import abc
-import asyncio
+from copy import deepcopy
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Union
 
-from ..agents.base import BaseAgent  # Scenarios interact with agents
+from ..agents.base import BaseAgent
+from ..core.observations import identifier, observe_ticks
 from ..core.results import (
     AgentRunResult,
     MetricResult,
@@ -24,9 +25,8 @@ from pydantic import BaseModel, Field
 
 
 class ScenarioConfig(BaseModel):
-    """Configuration for a benchmark scenario (aligned with tests)."""
+    """Scenario identity, horizon, and parameters passed to each agent."""
 
-    # Required by tests
     name: str
     description: str
     domain: str
@@ -43,7 +43,7 @@ class ScenarioConfig(BaseModel):
     def ensure_id(self) -> str:
         """Return a stable id, generating one if absent."""
         if not self.id or not isinstance(self.id, str) or not self.id.strip():
-            # Prefer a deterministic id from name when available
+            # Keep the generated ID stable for the lifetime of this config.
             base = (self.name or "scenario").strip().lower().replace(" ", "_")
             self.id = f"{base}-{uuid.uuid4().hex[:8]}"
         return self.id
@@ -99,12 +99,8 @@ class BaseScenario(abc.ABC):
     """
     Base class for all benchmark scenarios.
 
-    Compatibility note:
-    - Some tests implement scenario subclasses that define methods such as:
-      initialize(parameters), setup_for_agent(agent_id), update_tick(tick, state),
-      evaluate_agent_performance(agent_id), but do NOT override setup/run/teardown/get_progress.
-    - To support those tests and keep backwards compatibility, we provide concrete
-      default async implementations and shims for these methods.
+    Implement update_tick to apply the agents' actions, and
+    evaluate_agent_performance to report the resulting measurements.
     """
 
     def __init__(self, config: ScenarioConfig):
@@ -126,7 +122,6 @@ class BaseScenario(abc.ABC):
         self.global_state: Dict[str, Any] = {}
         self.parameters: Dict[str, Any] = {}
         self.agent_states: Dict[str, Dict[str, Any]] = {}
-        # Test-visible simple result accumulator
         self.results: List[Dict[str, Any]] = []
         # Compatibility flags/counters exposed in tests
         self.is_setup: bool = False
@@ -166,7 +161,6 @@ class BaseScenario(abc.ABC):
         """
         Legacy-compatible tick update hook. Subclasses may override and call super().
         """
-        # Basic validation for error-handling tests
         if not isinstance(tick, int) or tick < 1:
             raise ValueError("invalid tick")
         # Invalid state: must be a mapping-like or object with attributes (e.g., SimulationState)
@@ -174,42 +168,22 @@ class BaseScenario(abc.ABC):
             not isinstance(state, dict) and not hasattr(state, "__dict__")
         ):
             raise ValueError("invalid state")
-        # Normalize execution history to match test expectations (exclude setup entry from global history)
-        try:
-            if (
-                isinstance(self.execution_history, list)
-                and len(self.execution_history) >= 2
-            ):
-                maybe_setup = self.execution_history[1]
-                if (
-                    isinstance(maybe_setup, dict)
-                    and maybe_setup.get("phase") == "setup"
-                ):
-                    self.execution_history.pop(1)
-        except Exception:
-            pass
         if isinstance(self.global_state, dict):
             # Track a simple milestone for visibility
             self.global_state["last_tick"] = tick
             self.current_tick = int(tick)
             if tick % 10 == 0:
                 self.global_state["milestone"] = tick
-        # Append a simple tick record for tests that expect result history growth per tick
-        try:
-            self.results.append({"tick": tick, "timestamp": datetime.now().isoformat()})
-        except Exception:
-            pass
+        self.results.append(
+            {"tick": tick, "timestamp": datetime.now(timezone.utc).isoformat()}
+        )
 
     async def evaluate_agent_performance(self, agent_id: str) -> Dict[str, Any]:
         """
         Legacy-compatible performance evaluation hook. Subclasses may override and call super().
         Returns an empty metrics dict by default.
         """
-        # Include scenario_name for tests that assert presence in performance output
-        return {
-            "agent_id": str(agent_id),
-            "scenario_name": getattr(self.config, "name", "scenario"),
-        }
+        return {}
 
     def validate(self) -> List[str]:
         """
@@ -254,138 +228,50 @@ class BaseScenario(abc.ABC):
     async def run(
         self, agent: BaseAgent, run_number: int, *args, **kwargs
     ) -> AgentRunResult:
-        """
-        Asynchronously run a single iteration of the scenario with a given agent.
-
-        Compatibility behavior:
-        - If a coroutine method `setup_for_agent(agent_id)` exists, call it once per agent id.
-        - If a coroutine method `update_tick(tick, state)` exists, call it with a minimal
-          SimulationState-like dict for a few deterministic ticks.
-        - If a coroutine method `evaluate_agent_performance(agent_id)` exists, merge its dict
-          into the AgentRunResult.metrics.
-
-        This provides a deterministic, low-overhead default behavior sufficient for tests that
-        only assert high-level interactions and metrics presence.
-        """
-        from datetime import datetime
-
-        start = datetime.now()
-
-        # Ensure initialized
+        """Run this agent for the configured horizon and preserve measured metrics."""
+        start = datetime.now(timezone.utc)
         if not self.is_initialized:
-            await self.setup(parameters=self.parameters)
+            await self.setup(
+                parameters=deepcopy(self.parameters or self.config.parameters)
+            )
+        agent_id = identifier(agent, "agent_id", "id")
 
-        # Initialize per-agent state
-        agent_id = getattr(getattr(agent, "config", None), "agent_id", None) or getattr(
-            agent, "id", "agent"
+        def progress(tick: int) -> None:
+            self.current_tick = tick
+
+        result = await observe_ticks(
+            self, {agent_id: agent}, start=False, on_tick=progress
         )
-        self.agent_states.setdefault(agent_id, {})
-
-        # Optional agent-specific setup
-        setup_agent_fn = getattr(self, "setup_for_agent", None)
-        if callable(setup_agent_fn):
-            maybe_coro = setup_agent_fn(agent_id)
-            if asyncio.iscoroutine(maybe_coro):
-                await maybe_coro
-
-        # Minimal deterministic ticking
-        update_fn = getattr(self, "update_tick", None)
-        interactions: List[Dict[str, Any]] = []
-        if callable(update_fn):
-            for tick in range(1, 6):  # small deterministic loop
-                state = {
-                    "tick": tick,
-                    "scenario_id": self.scenario_id,
-                    "parameters": self.parameters,
-                    "global_state": self.global_state,
-                }
-                maybe_coro = update_fn(tick, state)
-                if asyncio.iscoroutine(maybe_coro):
-                    await maybe_coro
-                interactions.append({"type": "tick", "tick": tick})
-
-                # Optional memory consolidation hook
-                if hasattr(agent, "consolidate_memory") and callable(
-                    agent.consolidate_memory
-                ):
-                    maybe_mem = agent.consolidate_memory(state)
-                    if asyncio.iscoroutine(maybe_mem):
-                        await maybe_mem
-
-        # Simulate one agent input/action path if agent exposes methods
-        response = None
-        action_result = None
-        if hasattr(agent, "process_input"):
-            maybe_resp = agent.process_input(
-                {"content": f"Scenario {self.config.name} run {run_number}"}
-            )
-            response = (
-                await maybe_resp if asyncio.iscoroutine(maybe_resp) else maybe_resp
-            )
-        if hasattr(agent, "execute_action"):
-            maybe_act = agent.execute_action({"type": "test_action"})
-            action_result = (
-                await maybe_act if asyncio.iscoroutine(maybe_act) else maybe_act
-            )
-
-        # Optional performance evaluation hook
-        metrics: Dict[str, Any] = {}
-        eval_fn = getattr(self, "evaluate_agent_performance", None)
-        if callable(eval_fn):
-            maybe_metrics = eval_fn(agent_id)
-            maybe_metrics = (
-                await maybe_metrics
-                if asyncio.iscoroutine(maybe_metrics)
-                else maybe_metrics
-            )
-            if isinstance(maybe_metrics, dict):
-                metrics.update(maybe_metrics)
-
-        # Include simple defaults
-        metrics.setdefault("responses_count", int(bool(response)))
-        metrics.setdefault("actions_count", int(bool(action_result)))
-
-        end = datetime.now()
-        return AgentRunResult(
-            agent_id=str(agent_id),
+        entry = result["agent_results"][agent_id]
+        end = datetime.now(timezone.utc)
+        return AgentRunResult.from_observations(
+            agent_id=agent_id,
             scenario_name=self.config.name,
-            run_number=int(run_number),
+            run_number=run_number,
             start_time=start,
             end_time=end,
-            duration_seconds=max((end - start).total_seconds(), 0.0),
-            metrics=[
-                MetricResult(
-                    name="success_rate", value=1.0, unit="ratio", timestamp=end
-                )
-            ],
+            duration_seconds=(end - start).total_seconds(),
+            metrics=entry["metrics"],
             errors=[],
             success=True,
         )
 
     async def teardown(self, *args, **kwargs) -> None:
-        """
-        Asynchronously clean up resources after the scenario runs (e.g., close connections).
-
-        Default: no-op, but clears basic state to help tests check cleanup behavior.
-        """
+        """Release scenario state before an independent run."""
         self.global_state.clear()
         self.agent_states.clear()
+        self.parameters = {}
+        self.results.clear()
+        self.execution_history.clear()
+        self.is_initialized = False
+        self.is_setup = False
+        self.current_tick = 0
 
     async def get_progress(self) -> Dict[str, Any]:
-        """
-        Asynchronously get the current progress or state of the scenario.
-
-        Default returns a minimal progress dict based on seen state.
-        """
-        completed_ticks = (
-            int(self.global_state.get("milestone", 0))
-            if isinstance(self.global_state, dict)
-            else 0
-        )
         return {
             "scenario_id": self.scenario_id,
             "initialized": self.is_initialized,
-            "completed_ticks": completed_ticks,
+            "completed_ticks": self.current_tick,
         }
 
 

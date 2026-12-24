@@ -24,6 +24,7 @@ Each pytest process uses a separate SQLite database in a temporary directory. Th
 | In-memory worker communication and batching | `poetry run python -m pytest tests/unit/test_infrastructure_complete.py` |
 | Metrics and reproducibility reports | `poetry run python -m pytest tests/unit/test_statistical_validator.py tests/unit/test_reproducibility_reports.py` |
 | [Scenario schedules and supplied observations](docs/scenarios_system.md) | `poetry run python -m pytest tests/unit/test_scenario_observations.py` |
+| [Order and market receipts](docs/benchmarking_system.md) | `poetry run python scripts/benchmark_probe.py --check` and `poetry run python scripts/market_probe.py --check` |
 | [Delayed recall](docs/cognitive_memory.md#experimental-memory-suite) | `poetry run python scripts/recall_probe.py --check` |
 | Studio, browser sources and local HTTP server | `poetry run python -m pytest tests/unit/test_studio.py` |
 | Paired orders and exported comparisons | `python scripts/studio_trials.py --check` and `poetry run python -m pytest tests/unit/test_studio_trials.py` |
