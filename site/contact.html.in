@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contact · FBA-Bench</title>
+  {{SEO}}
+  <link rel="stylesheet" href="docs/guide.css">
+  <link rel="stylesheet" href="contact.css">
+  <script defer src="contact.js"></script>
+</head>
+<body>
+  <a class="skip" href="#message">Skip to message</a>
+  <header class="bar">
+    <div class="shell head">
+      <a class="brand" href="./"><img src="studio/mark.svg" width="32" height="32" alt="">FBA-Bench</a>
+      <nav aria-label="Main">
+        <a class="wide" href="./">Pricing study</a>
+        <a href="docs/">Docs</a>
+        <a class="launch" href="studio/">Open Studio <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell contact">
+    <section class="intro" aria-labelledby="contact-title">
+      <div class="trail"><span>FBA-Bench</span></div>
+      <h1 id="contact-title">Contact the maintainer</h1>
+      <p>Have a question about the simulator or a result? Include the run ID or the command you used.</p>
+      <div class="alternatives">
+        <h2>Report a bug</h2>
+        <p><a href="https://github.com/Bender1011001/FBA-Bench/issues">GitHub issues <span aria-hidden="true">↗</span></a> are public. Leave out personal details, credentials and private run data.</p>
+        <h2>Prefer email?</h2>
+        <p>Use <strong>support [at] fbabench [dot] com</strong> if this copy of the site has no message service.</p>
+      </div>
+    </section>
+    <form id="contactForm" method="post" action="/api/v1/contact" aria-label="Message the maintainer">
+      <div class="row">
+        <label>Your name <span>(optional)</span>
+          <input type="text" name="name" autocomplete="name" maxlength="255">
+        </label>
+        <label>Email for replies
+          <input type="email" name="email" autocomplete="email" required maxlength="255">
+        </label>
+      </div>
+      <label>Subject <span>(optional)</span>
+        <input type="text" name="subject" maxlength="255">
+      </label>
+      <label>Message
+        <textarea id="message" name="message" rows="6" minlength="5" maxlength="10000" required aria-describedby="message-note"></textarea>
+      </label>
+      <label hidden aria-hidden="true">Company<input name="company" type="text" tabindex="-1" autocomplete="off"></label>
+      <p id="message-note">Messages may be saved for a reply. Omit passwords and API keys. <a href="docs/#privacy.md">Privacy policy</a></p>
+      <noscript>Enable JavaScript to send the form, or use the email address on this page.</noscript>
+      <div class="send">
+        <button type="submit" class="launch" disabled>Send message</button>
+        <div id="contactStatus" role="status" aria-live="polite" aria-atomic="true"></div>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

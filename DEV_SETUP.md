@@ -27,10 +27,11 @@ Each pytest process uses a separate SQLite database in a temporary directory. Th
 | [Delayed recall](docs/cognitive_memory.md#experimental-memory-suite) | `poetry run python scripts/recall_probe.py --check` |
 | Studio, browser sources and local HTTP server | `poetry run python -m pytest tests/unit/test_studio.py` |
 | Paired orders and exported comparisons | `python scripts/studio_trials.py --check` and `poetry run python -m pytest tests/unit/test_studio_trials.py` |
-| Chart math, imports and browser worker lifecycle | `node --test tests/studio/*.mjs` with Node 22+ |
+| Chart math, imports, browser workers and contact receipts | `node --test tests/studio/*.mjs` with Node 22+ |
 | Dashboard snapshots and delivery | `poetry run python -m pytest tests/unit/test_eventbus_delivery.py tests/unit/test_dashboard_snapshots.py tests/unit/api/test_market_snapshot.py` |
 | Exact event replay and elapsed time | `poetry run python -m pytest tests/unit/test_snapshot_replay.py tests/unit/test_mode_measurements.py` |
 | Distribution imports | `poetry build -f wheel` followed by `poetry run python -I scripts/check_distribution.py --json` |
+| Pricing study, docs navigation and contact build | `poetry run python -m pytest tests/unit/test_public_site.py` |
 | Saved reference folder structure | `poetry run python scripts/verify_golden_masters.py` |
 
 If `aiohttp` is missing during collection, install the test group with `poetry install --with test`. A passing structural check does not verify the numerical correctness of a stored reference result.

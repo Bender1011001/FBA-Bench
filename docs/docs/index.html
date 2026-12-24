@@ -1,135 +1,131 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>FBA-Bench | Documentation</title>
-
-    <meta name="description" content="Documentation for FBA-Bench: setup, architecture, API reference, deployment, runbooks, and testing." />
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation · FBA-Bench</title>
+  <meta name="description" content="Replay a market, score observed outcomes and verify simulator results with the FBA-Bench guides." />
     <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
-    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="theme-color" content="#f7f8f4" />
     <link rel="canonical" href="https://fbabench.com/docs/" />
-    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="../studio/mark.svg" type="image/svg+xml" />
     <meta property="og:site_name" content="FBA-Bench" />
-    <meta property="og:title" content="FBA-Bench | Documentation" />
-    <meta property="og:description" content="Documentation for FBA-Bench: setup, architecture, API reference, deployment, runbooks, and testing." />
+    <meta property="og:title" content="Documentation · FBA-Bench" />
+    <meta property="og:description" content="Replay a market, score observed outcomes and verify simulator results with the FBA-Bench guides." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://fbabench.com/docs/" />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="FBA-Bench | Documentation" />
-    <meta name="twitter:description" content="Documentation for FBA-Bench: setup, architecture, API reference, deployment, runbooks, and testing." />
+    <meta name="twitter:title" content="Documentation · FBA-Bench" />
+    <meta name="twitter:description" content="Replay a market, score observed outcomes and verify simulator results with the FBA-Bench guides." />
     <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"FBA-Bench","url":"https://fbabench.com/"}</script>
-    <link rel="stylesheet" href="../style.css" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
-    <!-- Markdown Rendering Dependencies -->
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-json.min.js"></script>
-    <style>
-      /* Prism theme adjustments for our dark mode */
-      pre[class*="language-"] { background: #0d0d0d !important; text-shadow: none !important; }
-      code[class*="language-"] { text-shadow: none !important; }
-    </style>
-  </head>
-  <body>
-    <div class="bg-grid" aria-hidden="true"></div>
-
-    <header class="wrap header">
-      <div class="brand">
-        <div class="logo">FBA</div>
-        <div class="brand-text">
-          <div class="title">FBA-Bench</div>
-          <div class="sub">Documentation</div>
+  <link rel="stylesheet" href="./guide.css">
+  <script defer src="./guide.js"></script>
+</head>
+<body>
+  <a class="skip" href="#docContent">Skip to article</a>
+  <header class="bar">
+    <div class="shell head">
+      <a class="brand" href="../"><img src="../studio/mark.svg" width="32" height="32" alt="">FBA-Bench</a>
+      <a class="home" href="#README.md">Docs</a>
+      <nav aria-label="Main">
+        <a class="wide" href="../">Pricing study</a>
+        <a class="wide" href="https://github.com/Bender1011001/FBA-Bench">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="launch" href="../studio/">Open Studio <span aria-hidden="true">↗</span></a>
+        <button id="browse" type="button" aria-haspopup="dialog" aria-controls="drawer">
+          <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h16M2 10h16M2 15h16"/></svg>Browse
+        </button>
+      </nav>
+    </div>
+  </header>
+  <div class="shell layout">
+    <aside id="sidebar" aria-label="Documentation">
+      <nav id="guides" aria-label="Browse guides">
+        <div class="find">
+          <label for="filter">
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M12.5 12.5L18 18"/></svg>
+            <input type="search" id="filter" placeholder="Find a guide" aria-label="Filter guides by title" autocomplete="off" aria-keyshortcuts="/">
+            <kbd>/</kbd>
+          </label>
+          <p id="match" role="status"></p>
         </div>
-      </div>
-      <div class="right">
-        <a href="../index.html" class="chip">Pricing experiment</a>
-      </div>
-    </header>
-
-    <main class="wrap doc-layout">
-      <aside class="doc-sidebar">
-        <div class="doc-nav-group"><div class="doc-nav-title">Core</div><ul class="doc-nav-links"><li><a href="#README.md" class="doc-nav-link" data-file="README.md">Overview</a></li><li><a href="#STARTUP.md" class="doc-nav-link" data-file="STARTUP.md">Studio guide</a></li><li><a href="../studio/" class="doc-nav-link">Open Studio</a></li><li><a href="https://github.com/Bender1011001/FBA-Bench/blob/main/DEV_SETUP.md" class="doc-nav-link">Development setup</a></li><li><a href="#benchmark_philosophy.md" class="doc-nav-link" data-file="benchmark_philosophy.md">Philosophy</a></li><li><a href="#architecture.md" class="doc-nav-link" data-file="architecture.md">Architecture</a></li></ul></div><div class="doc-nav-group"><div class="doc-nav-title">Operational</div><ul class="doc-nav-links"><li><a href="#RUNBOOK_SIM_BENCHMARK_V1.md" class="doc-nav-link" data-file="RUNBOOK_SIM_BENCHMARK_V1.md">Simulation Runbook</a></li><li><a href="#RUNBOOK_SIM_THEATER.md" class="doc-nav-link" data-file="RUNBOOK_SIM_THEATER.md">Theater Runbook</a></li><li><a href="#leaderboard_publisher.md" class="doc-nav-link" data-file="leaderboard_publisher.md">Run monitor</a></li></ul></div><div class="doc-nav-group"><div class="doc-nav-title">Features</div><ul class="doc-nav-links"><li><a href="#features_overview.md" class="doc-nav-link" data-file="features_overview.md">Features Overview</a></li><li><a href="#codebase_map.md" class="doc-nav-link" data-file="codebase_map.md">Codebase Map</a></li><li><a href="#agent_runners.md" class="doc-nav-link" data-file="agent_runners.md">Agent Runners</a></li><li><a href="#simulation_services.md" class="doc-nav-link" data-file="simulation_services.md">Simulation Services</a></li><li><a href="#services_catalog.md" class="doc-nav-link" data-file="services_catalog.md">Services Catalog</a></li><li><a href="#market_dynamics.md" class="doc-nav-link" data-file="market_dynamics.md">Market Dynamics</a></li><li><a href="#scenarios_system.md" class="doc-nav-link" data-file="scenarios_system.md">Scenarios System</a></li><li><a href="#benchmarking_system.md" class="doc-nav-link" data-file="benchmarking_system.md">Benchmarking System</a></li><li><a href="#metrics_suite.md" class="doc-nav-link" data-file="metrics_suite.md">Metrics Suite</a></li><li><a href="#budget_constraints.md" class="doc-nav-link" data-file="budget_constraints.md">Budget Constraints</a></li><li><a href="#reproducibility.md" class="doc-nav-link" data-file="reproducibility.md">Reproducibility</a></li><li><a href="#audit_and_replay.md" class="doc-nav-link" data-file="audit_and_replay.md">Audit & Replay</a></li><li><a href="#plugin_framework.md" class="doc-nav-link" data-file="plugin_framework.md">Plugin Framework</a></li><li><a href="#red_team_gauntlet.md" class="doc-nav-link" data-file="red_team_gauntlet.md">Red Team Gauntlet</a></li><li><a href="#cognitive_memory.md" class="doc-nav-link" data-file="cognitive_memory.md">Long-Term Memory & Modes</a></li><li><a href="#consumer_utility_model.md" class="doc-nav-link" data-file="consumer_utility_model.md">Consumer Utility Model</a></li><li><a href="#observability_stack.md" class="doc-nav-link" data-file="observability_stack.md">Observability Stack</a></li><li><a href="#learning_systems.md" class="doc-nav-link" data-file="learning_systems.md">Learning Systems</a></li><li><a href="#ledger_system.md" class="doc-nav-link" data-file="ledger_system.md">Ledger System</a></li></ul></div><div class="doc-nav-group"><div class="doc-nav-title">Business</div><ul class="doc-nav-links"><li><a href="#sponsorship.md" class="doc-nav-link" data-file="sponsorship.md">Sponsorship</a></li><li><a href="#leaderboard_submissions.md" class="doc-nav-link" data-file="leaderboard_submissions.md">Leaderboard Submissions</a></li></ul></div><div class="doc-nav-group"><div class="doc-nav-title">Technical</div><ul class="doc-nav-links"><li><a href="#API.md" class="doc-nav-link" data-file="API.md">API Reference</a></li><li><a href="#api/routes_catalog.md" class="doc-nav-link" data-file="api/routes_catalog.md">API (Routes)</a></li><li><a href="#api/extra_endpoints.md" class="doc-nav-link" data-file="api/extra_endpoints.md">API (Extra)</a></li><li><a href="#configuration.md" class="doc-nav-link" data-file="configuration.md">Configuration</a></li><li><a href="#deployment.md" class="doc-nav-link" data-file="deployment.md">Deployment</a></li><li><a href="#observability.md" class="doc-nav-link" data-file="observability.md">Observability</a></li><li><a href="#testing.md" class="doc-nav-link" data-file="testing.md">Testing</a></li><li><a href="#why_it_takes_hours.md" class="doc-nav-link" data-file="why_it_takes_hours.md">Performance FAQ</a></li></ul></div><div class="doc-nav-group"><div class="doc-nav-title">Legal</div><ul class="doc-nav-links"><li><a href="#terms.md" class="doc-nav-link" data-file="terms.md">Terms of Service</a></li><li><a href="#privacy.md" class="doc-nav-link" data-file="privacy.md">Privacy Policy</a></li><li><a href="#disclaimer.md" class="doc-nav-link" data-file="disclaimer.md">Legal Disclaimer</a></li><li><a href="../contact.html" class="doc-nav-link">Contact</a></li></ul></div>
-        <footer class="footer" style="padding: 24px 0 0; margin-top: 32px; border-top: 1px solid var(--border);">
-          <div class="footer-links" style="flex-direction: column; gap: 8px;">
-            <a href="#terms.md">Terms of Service</a>
-            <a href="#privacy.md">Privacy Policy</a>
-            <a href="#disclaimer.md">Legal Disclaimer</a>
-          </div>
-          <div style="margin-top: 16px; font-size: 11px;">FBA-Bench &copy; 2026</div>
-        </footer>
-      </aside>
-
-      <section class="doc-main">
-        <h1 style="position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden;">FBA-Bench Documentation</h1>
-        <div id="docContent" class="doc-content">
-          <div class="muted">Loading documentation...</div>
+        <div class="scroll">
+          <div class="doc-nav-group"><h2>Get started</h2><ul>
+          <li><a class="doc-nav-link" href="#README.md" data-file="README.md">Overview</a></li>
+          <li><a class="doc-nav-link" href="#STARTUP.md" data-file="STARTUP.md">Studio guide</a></li>
+          <li><a class="doc-nav-link" href="https://github.com/Bender1011001/FBA-Bench/blob/main/DEV_SETUP.md">Development setup <span aria-hidden="true">↗</span></a></li>
+          <li><a class="doc-nav-link" href="#benchmark_philosophy.md" data-file="benchmark_philosophy.md">Philosophy</a></li>
+          <li><a class="doc-nav-link" href="#architecture.md" data-file="architecture.md">Architecture</a></li>
+          </ul></div>
+          <div class="doc-nav-group"><h2>Run and monitor</h2><ul>
+          <li><a class="doc-nav-link" href="#RUNBOOK_SIM_BENCHMARK_V1.md" data-file="RUNBOOK_SIM_BENCHMARK_V1.md">Simulation Runbook</a></li>
+          <li><a class="doc-nav-link" href="#RUNBOOK_SIM_THEATER.md" data-file="RUNBOOK_SIM_THEATER.md">Theater Runbook</a></li>
+          <li><a class="doc-nav-link" href="#leaderboard_publisher.md" data-file="leaderboard_publisher.md">Run monitor</a></li>
+          </ul></div>
+          <div class="doc-nav-group"><h2>Simulator</h2><ul>
+          <li><a class="doc-nav-link" href="#features_overview.md" data-file="features_overview.md">Features Overview</a></li>
+          <li><a class="doc-nav-link" href="#codebase_map.md" data-file="codebase_map.md">Codebase Map</a></li>
+          <li><a class="doc-nav-link" href="#agent_runners.md" data-file="agent_runners.md">Agent Runners</a></li>
+          <li><a class="doc-nav-link" href="#simulation_services.md" data-file="simulation_services.md">Simulation Services</a></li>
+          <li><a class="doc-nav-link" href="#services_catalog.md" data-file="services_catalog.md">Services Catalog</a></li>
+          <li><a class="doc-nav-link" href="#market_dynamics.md" data-file="market_dynamics.md">Market Dynamics</a></li>
+          <li><a class="doc-nav-link" href="#scenarios_system.md" data-file="scenarios_system.md">Scenario replay and scoring</a></li>
+          <li><a class="doc-nav-link" href="#benchmarking_system.md" data-file="benchmarking_system.md">Benchmarking System</a></li>
+          <li><a class="doc-nav-link" href="#metrics_suite.md" data-file="metrics_suite.md">Metrics Suite</a></li>
+          <li><a class="doc-nav-link" href="#budget_constraints.md" data-file="budget_constraints.md">Budget Constraints</a></li>
+          <li><a class="doc-nav-link" href="#reproducibility.md" data-file="reproducibility.md">Reproducibility</a></li>
+          <li><a class="doc-nav-link" href="#audit_and_replay.md" data-file="audit_and_replay.md">Audit &amp; Replay</a></li>
+          <li><a class="doc-nav-link" href="#plugin_framework.md" data-file="plugin_framework.md">Plugin Framework</a></li>
+          <li><a class="doc-nav-link" href="#red_team_gauntlet.md" data-file="red_team_gauntlet.md">Red Team Gauntlet</a></li>
+          <li><a class="doc-nav-link" href="#cognitive_memory.md" data-file="cognitive_memory.md">Long-Term Memory &amp; Modes</a></li>
+          <li><a class="doc-nav-link" href="#consumer_utility_model.md" data-file="consumer_utility_model.md">Consumer Utility Model</a></li>
+          <li><a class="doc-nav-link" href="#observability_stack.md" data-file="observability_stack.md">Observability Stack</a></li>
+          <li><a class="doc-nav-link" href="#learning_systems.md" data-file="learning_systems.md">Learning Systems</a></li>
+          <li><a class="doc-nav-link" href="#ledger_system.md" data-file="ledger_system.md">Ledger System</a></li>
+          </ul></div>
+          <div class="doc-nav-group"><h2>Project</h2><ul>
+          <li><a class="doc-nav-link" href="#sponsorship.md" data-file="sponsorship.md">Sponsorship</a></li>
+          <li><a class="doc-nav-link" href="#leaderboard_submissions.md" data-file="leaderboard_submissions.md">Leaderboard Submissions</a></li>
+          </ul></div>
+          <div class="doc-nav-group"><h2>Reference</h2><ul>
+          <li><a class="doc-nav-link" href="#API.md" data-file="API.md">API Reference</a></li>
+          <li><a class="doc-nav-link" href="#api/README.md" data-file="api/README.md">API guide</a></li>
+          <li><a class="doc-nav-link" href="#api/routes_catalog.md" data-file="api/routes_catalog.md">Route catalog</a></li>
+          <li><a class="doc-nav-link" href="#api/extra_endpoints.md" data-file="api/extra_endpoints.md">Additional endpoints</a></li>
+          <li><a class="doc-nav-link" href="#configuration.md" data-file="configuration.md">Configuration</a></li>
+          <li><a class="doc-nav-link" href="#deployment.md" data-file="deployment.md">Deployment</a></li>
+          <li><a class="doc-nav-link" href="#observability.md" data-file="observability.md">Observability</a></li>
+          <li><a class="doc-nav-link" href="#testing.md" data-file="testing.md">Testing</a></li>
+          <li><a class="doc-nav-link" href="#why_it_takes_hours.md" data-file="why_it_takes_hours.md">Performance FAQ</a></li>
+          </ul></div>
+          <div class="doc-nav-group"><h2>Legal</h2><ul>
+          <li><a class="doc-nav-link" href="#terms.md" data-file="terms.md">Terms of Service</a></li>
+          <li><a class="doc-nav-link" href="#privacy.md" data-file="privacy.md">Privacy Policy</a></li>
+          <li><a class="doc-nav-link" href="#disclaimer.md" data-file="disclaimer.md">Legal Disclaimer</a></li>
+          <li><a class="doc-nav-link" href="../contact.html">Contact</a></li>
+          </ul></div>
         </div>
-      </section>
+      </nav>
+    </aside>
+    <main id="reading">
+      <div class="trail">
+        <span id="category">Documentation</span>
+        <a id="source" href="https://github.com/Bender1011001/FBA-Bench/blob/main/docs/README.md">View source <span aria-hidden="true">↗</span></a>
+      </div>
+      <article id="docContent" tabindex="-1" aria-label="Guide">
+        <noscript>Read the <a href="https://github.com/Bender1011001/FBA-Bench/blob/main/docs/README.md">documentation on GitHub</a> or enable JavaScript for the interactive index.</noscript>
+      </article>
+      <footer><a href="#README.md">Documentation</a><a href="../studio/">Open Studio <span aria-hidden="true">↗</span></a></footer>
     </main>
-
-    <script>
-      const contentDiv = document.getElementById('docContent');
-      const navLinks = document.querySelectorAll('.doc-nav-link');
-
-      async function loadDoc(filename) {
-        const source = new URL(filename, 'https://github.com/Bender1011001/FBA-Bench/blob/main/docs/');
-        contentDiv.textContent = 'Loading ' + filename + '…';
-
-        // Update active state in sidebar
-        navLinks.forEach(link => {
-          if (link.getAttribute('data-file') === filename) {
-            link.classList.add('active');
-          } else {
-            link.classList.remove('active');
-          }
-        });
-
-        try {
-          const res = await fetch('../' + filename, { cache: 'no-cache' });
-          if (!res.ok) throw new Error('Failed to load ' + filename);
-          const md = await res.text();
-          if ((location.hash.slice(1) || 'README.md') !== filename) return;
-          if (window.marked) {
-            contentDiv.innerHTML = window.marked.parse(md);
-            for (const anchor of contentDiv.querySelectorAll('a[href]')) {
-              const href = anchor.getAttribute('href');
-              const linked = [...navLinks].find(a => a.dataset.file === href);
-              anchor.href = linked ? linked.href : new URL(href, source).href;
-            }
-            if (window.Prism) window.Prism.highlightAllUnder(contentDiv);
-          } else {
-            const fallback = document.createElement('pre');
-            fallback.style.whiteSpace = 'pre-wrap';
-            fallback.style.overflowWrap = 'anywhere';
-            fallback.textContent = md;
-            contentDiv.replaceChildren(fallback);
-          }
-
-          // Reset scroll
-          window.scrollTo(0, 0);
-        } catch (e) {
-          contentDiv.textContent = 'Unable to load this document. Open the documentation overview from the navigation.';
-        }
-      }
-
-      function handleRoute() {
-        const hash = window.location.hash.substring(1);
-        const target = hash || 'README.md';
-        if (![...navLinks].some(a => a.dataset.file === target)) {
-          location.replace('#README.md');
-          return;
-        }
-        loadDoc(target);
-      }
-
-      window.addEventListener('hashchange', handleRoute);
-      handleRoute(); // Initial load
-    </script>
-  </body>
+    <nav id="outline" aria-label="On this page" hidden>
+      <h2>On this page</h2>
+      <ol></ol>
+    </nav>
+  </div>
+  <dialog id="drawer" aria-labelledby="browse-title">
+    <div class="drawer-title">
+      <h2 id="browse-title">Documentation</h2>
+      <form method="dialog"><button type="submit" aria-label="Close guides">Close</button></form>
+    </div>
+  </dialog>
+</body>
 </html>

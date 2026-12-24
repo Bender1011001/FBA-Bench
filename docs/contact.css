@@ -1,0 +1,154 @@
+.contact {
+  display: grid;
+  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+  gap: clamp(32px, 6vw, 90px);
+  align-items: start;
+  max-width: 1100px;
+  padding-top: clamp(42px, 8vh, 88px);
+}
+.intro h1 {
+  font:
+    600 clamp(2.4rem, 4.2vw, 3.7rem) / 1.06 "Iowan Old Style",
+    "Palatino Linotype",
+    Georgia,
+    serif;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+  margin-bottom: 22px;
+}
+.intro p {
+  color: var(--body);
+  font-size: 1.1rem;
+  line-height: 1.65;
+}
+.alternatives {
+  margin-top: 30px;
+  border-top: 1px solid var(--line);
+}
+.alternatives h2 {
+  margin: 22px 0 5px;
+  font-size: 1rem;
+}
+.alternatives p {
+  font-size: 0.95rem;
+}
+#contactForm {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: clamp(1.2rem, 2.7vw, 2.25rem);
+  display: grid;
+  gap: 18px;
+  box-shadow: 0 3px 6px #172f3910;
+}
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+label {
+  min-width: 0;
+  font-size: 0.92rem;
+  font-weight: 630;
+}
+label span {
+  font-weight: 400;
+  color: var(--muted);
+}
+input,
+textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  font:
+    400 1rem/1.5 system-ui,
+    sans-serif;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+  padding: 10px 12px;
+  margin-top: 7px;
+  color: var(--ink);
+}
+input[type="hidden"] {
+  display: none;
+}
+textarea {
+  resize: vertical;
+  min-height: 128px;
+}
+input:focus,
+textarea:focus {
+  outline: 2px solid var(--teal);
+  outline-offset: 0;
+}
+#message-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-top: -6px;
+}
+.send {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.send button {
+  min-height: 44px;
+  flex-shrink: 0;
+  font-size: 0.94rem;
+  border: 0;
+}
+.send button:disabled {
+  opacity: 0.68;
+  cursor: wait;
+}
+#contactStatus {
+  font-size: 0.89rem;
+  color: var(--teal);
+}
+#contactStatus[data-state="error"] {
+  color: var(--accent);
+}
+@media (max-width: 860px) {
+  .contact {
+    display: flex;
+    flex-direction: column;
+    max-width: 610px;
+    padding: 29px 0 40px;
+    gap: 21px;
+  }
+  .intro {
+    display: contents;
+  }
+  .intro h1 {
+    font-size: 2.22rem;
+    margin: 0;
+  }
+  .intro p {
+    font-size: 1rem;
+  }
+  .intro .trail {
+    display: none;
+  }
+  .alternatives {
+    order: 3;
+    margin: 0;
+    width: 100%;
+  }
+  #contactForm {
+    width: 100%;
+  }
+}
+@media (max-width: 560px) {
+  .row {
+    grid-template-columns: 1fr;
+  }
+  .send {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  #contactStatus:empty {
+    display: none;
+  }
+}

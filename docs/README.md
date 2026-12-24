@@ -20,6 +20,8 @@ The first two checks use generated orders and fixed random seeds. The third reco
 
 ## Develop and verify
 
+Try [the three-episode example](scenarios_system.md) to see how profit and satisfaction affect a score. You can also [check delayed recall](cognitive_memory.md#experimental-memory-suite) with a synthetic receipt and 48 different delays.
+
 - [Development setup](https://github.com/Bender1011001/FBA-Bench/blob/main/DEV_SETUP.md) covers Poetry, isolated tests and the wheel check.
 - [Choosing a comparison](https://github.com/Bender1011001/FBA-Bench/blob/main/experiments/validation.md) explains paired runs, numerical tolerances and statistical tests.
 - [Publishing and previewing the study](leaderboard_publisher.md) explains the derived JSON and optional run monitor.

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation · FBA-Bench</title>
+  {{SEO}}
+  <link rel="stylesheet" href="./guide.css">
+  <script defer src="./guide.js"></script>
+</head>
+<body>
+  <a class="skip" href="#docContent">Skip to article</a>
+  <header class="bar">
+    <div class="shell head">
+      <a class="brand" href="../"><img src="../studio/mark.svg" width="32" height="32" alt="">FBA-Bench</a>
+      <a class="home" href="#README.md">Docs</a>
+      <nav aria-label="Main">
+        <a class="wide" href="../">Pricing study</a>
+        <a class="wide" href="https://github.com/Bender1011001/FBA-Bench">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="launch" href="../studio/">Open Studio <span aria-hidden="true">↗</span></a>
+        <button id="browse" type="button" aria-haspopup="dialog" aria-controls="drawer">
+          <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h16M2 10h16M2 15h16"/></svg>Browse
+        </button>
+      </nav>
+    </div>
+  </header>
+  <div class="shell layout">
+    <aside id="sidebar" aria-label="Documentation">
+      <nav id="guides" aria-label="Browse guides">
+        <div class="find">
+          <label for="filter">
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M12.5 12.5L18 18"/></svg>
+            <input type="search" id="filter" placeholder="Find a guide" aria-label="Filter guides by title" autocomplete="off" aria-keyshortcuts="/">
+            <kbd>/</kbd>
+          </label>
+          <p id="match" role="status"></p>
+        </div>
+        <div class="scroll">
+          {{NAVIGATION}}
+        </div>
+      </nav>
+    </aside>
+    <main id="reading">
+      <div class="trail">
+        <span id="category">Documentation</span>
+        <a id="source" href="https://github.com/Bender1011001/FBA-Bench/blob/main/docs/README.md">View source <span aria-hidden="true">↗</span></a>
+      </div>
+      <article id="docContent" tabindex="-1" aria-label="Guide">
+        <noscript>Read the <a href="https://github.com/Bender1011001/FBA-Bench/blob/main/docs/README.md">documentation on GitHub</a> or enable JavaScript for the interactive index.</noscript>
+      </article>
+      <footer><a href="#README.md">Documentation</a><a href="../studio/">Open Studio <span aria-hidden="true">↗</span></a></footer>
+    </main>
+    <nav id="outline" aria-label="On this page" hidden>
+      <h2>On this page</h2>
+      <ol></ol>
+    </nav>
+  </div>
+  <dialog id="drawer" aria-labelledby="browse-title">
+    <div class="drawer-title">
+      <h2 id="browse-title">Documentation</h2>
+      <form method="dialog"><button type="submit" aria-label="Close guides">Close</button></form>
+    </div>
+  </dialog>
+</body>
+</html>

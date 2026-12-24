@@ -8,11 +8,12 @@ The optional run monitor reads separate API snapshots.
 from __future__ import annotations
 
 import argparse
-import os
 import json
-from pathlib import Path
+import os
 from datetime import datetime, timezone
-from typing import Optional
+from html import escape
+from pathlib import Path
+from typing import Optional, TypedDict
 
 from scripts.studio_model import samples as studio_samples
 from tools import build_live_leaderboard as publisher
@@ -31,12 +32,6 @@ CONTACT_PATH = DOCS_DIR / "contact.html"
 STUDIO_ENGINE = DOCS_DIR / "studio" / "engine.json"
 STUDIO_RUNS = DOCS_DIR / "studio" / "samples.json"
 DEFAULT_SITE_URL = "https://fbabench.com"
-
-
-def _get_contact_fallback_email() -> str:
-    # Deprecated: we intentionally do not embed real emails in the static site.
-    # Keep this for backward compatibility if older content still references it.
-    return "contact@fbabench.com"
 
 
 def _site_url() -> str:
@@ -221,6 +216,17 @@ def site_matches() -> bool:
     if (
         not INDEX_PATH.is_file()
         or INDEX_PATH.read_text(encoding="utf-8") != study_page()
+        or not CONTACT_PATH.is_file()
+        or CONTACT_PATH.read_text(encoding="utf-8") != contact_page()
+        or not all(
+            (DOCS_DIR / name).is_file() for name in ("contact.js", "contact.css")
+        )
+        or not DOCS_HTML_PATH.is_file()
+        or DOCS_HTML_PATH.read_text(encoding="utf-8") != documentation_page()
+        or not all(
+            (DOCS_HTML_PATH.parent / name).is_file()
+            for name in ("guide.js", "guide.css")
+        )
     ):
         return False
     snapshot = archived_snapshot("agentic") or archived_snapshot("prompt")
@@ -242,18 +248,19 @@ def site_matches() -> bool:
     }
 
 
-def write_docs_html() -> None:
-    DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    (DOCS_DIR / "docs").mkdir(parents=True, exist_ok=True)
+class GuideSection(TypedDict):
+    title: str
+    links: list[dict[str, str]]
 
-    # Documentation categorization
-    sections = [
+
+def documentation_page() -> str:
+    """Keep routes, source paths and the rendered navigation in sync."""
+    sections: list[GuideSection] = [
         {
-            "title": "Core",
+            "title": "Get started",
             "links": [
                 {"name": "Overview", "file": "README.md"},
                 {"name": "Studio guide", "file": "STARTUP.md"},
-                {"name": "Open Studio", "href": "../studio/"},
                 {
                     "name": "Development setup",
                     "href": "https://github.com/Bender1011001/FBA-Bench/blob/main/DEV_SETUP.md",
@@ -263,7 +270,7 @@ def write_docs_html() -> None:
             ],
         },
         {
-            "title": "Operational",
+            "title": "Run and monitor",
             "links": [
                 {"name": "Simulation Runbook", "file": "RUNBOOK_SIM_BENCHMARK_V1.md"},
                 {"name": "Theater Runbook", "file": "RUNBOOK_SIM_THEATER.md"},
@@ -271,7 +278,7 @@ def write_docs_html() -> None:
             ],
         },
         {
-            "title": "Features",
+            "title": "Simulator",
             "links": [
                 {"name": "Features Overview", "file": "features_overview.md"},
                 {"name": "Codebase Map", "file": "codebase_map.md"},
@@ -279,7 +286,7 @@ def write_docs_html() -> None:
                 {"name": "Simulation Services", "file": "simulation_services.md"},
                 {"name": "Services Catalog", "file": "services_catalog.md"},
                 {"name": "Market Dynamics", "file": "market_dynamics.md"},
-                {"name": "Scenarios System", "file": "scenarios_system.md"},
+                {"name": "Scenario replay and scoring", "file": "scenarios_system.md"},
                 {"name": "Benchmarking System", "file": "benchmarking_system.md"},
                 {"name": "Metrics Suite", "file": "metrics_suite.md"},
                 {"name": "Budget Constraints", "file": "budget_constraints.md"},
@@ -295,7 +302,7 @@ def write_docs_html() -> None:
             ],
         },
         {
-            "title": "Business",
+            "title": "Project",
             "links": [
                 {"name": "Sponsorship", "file": "sponsorship.md"},
                 {
@@ -305,11 +312,12 @@ def write_docs_html() -> None:
             ],
         },
         {
-            "title": "Technical",
+            "title": "Reference",
             "links": [
                 {"name": "API Reference", "file": "API.md"},
-                {"name": "API (Routes)", "file": "api/routes_catalog.md"},
-                {"name": "API (Extra)", "file": "api/extra_endpoints.md"},
+                {"name": "API guide", "file": "api/README.md"},
+                {"name": "Route catalog", "file": "api/routes_catalog.md"},
+                {"name": "Additional endpoints", "file": "api/extra_endpoints.md"},
                 {"name": "Configuration", "file": "configuration.md"},
                 {"name": "Deployment", "file": "deployment.md"},
                 {"name": "Observability", "file": "observability.md"},
@@ -328,298 +336,61 @@ def write_docs_html() -> None:
         },
     ]
 
-    sidebar_html = ""
-
+    parts = []
+    routes: set[str] = set()
     for sec in sections:
-        sidebar_html += f'<div class="doc-nav-group"><div class="doc-nav-title">{sec["title"]}</div><ul class="doc-nav-links">'
+        title = escape(sec["title"])
+        parts.append(f'<div class="doc-nav-group"><h2>{title}</h2><ul>')
         for link in sec["links"]:
-            if "href" in link:
-                sidebar_html += f'<li><a href="{link["href"]}" class="doc-nav-link">{link["name"]}</a></li>'
+            name = escape(link["name"])
+            filename = link.get("file")
+            if filename:
+                if filename in routes or not (DOCS_DIR / filename).is_file():
+                    raise ValueError(
+                        f"Duplicate or missing guide {filename}. Check the documentation navigation."
+                    )
+                routes.add(filename)
+                key = escape(filename)
+                attrs = f'href="#{key}" data-file="{key}"'
             else:
-                sidebar_html += f'<li><a href="#{link["file"]}" class="doc-nav-link" data-file="{link["file"]}">{link["name"]}</a></li>'
-        sidebar_html += "</ul></div>"
-
+                attrs = f'href="{escape(link["href"])}"'
+                if link["href"].startswith("https://"):
+                    name += ' <span aria-hidden="true">↗</span>'
+            parts.append(f'<li><a class="doc-nav-link" {attrs}>{name}</a></li>')
+        parts.append("</ul></div>")
     seo = _seo_tags(
-        title="FBA-Bench | Documentation",
-        description="Documentation for FBA-Bench: setup, architecture, API reference, deployment, runbooks, and testing.",
+        title="Documentation · FBA-Bench",
+        description="Replay a market, score observed outcomes and verify simulator results with the FBA-Bench guides.",
         canonical_path="/docs/",
-        theme_color="#0a0a0a",
-        icon_href="../favicon.svg",
+        theme_color="#f7f8f4",
+        icon_href="../studio/mark.svg",
+    )
+    template = (ROOT_DIR / "site/guides.html.in").read_text(encoding="utf-8")
+    return template.replace("{{SEO}}", seo.strip()).replace(
+        "{{NAVIGATION}}", "\n          ".join(parts)
     )
 
-    html = f"""<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>FBA-Bench | Documentation</title>
-{seo}
-    <link rel="stylesheet" href="../style.css" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
-    <!-- Markdown Rendering Dependencies -->
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-json.min.js"></script>
-    <style>
-      /* Prism theme adjustments for our dark mode */
-      pre[class*="language-"] {{ background: #0d0d0d !important; text-shadow: none !important; }}
-      code[class*="language-"] {{ text-shadow: none !important; }}
-    </style>
-  </head>
-  <body>
-    <div class="bg-grid" aria-hidden="true"></div>
 
-    <header class="wrap header">
-      <div class="brand">
-        <div class="logo">FBA</div>
-        <div class="brand-text">
-          <div class="title">FBA-Bench</div>
-          <div class="sub">Documentation</div>
-        </div>
-      </div>
-      <div class="right">
-        <a href="../index.html" class="chip">Pricing experiment</a>
-      </div>
-    </header>
+def write_docs_html() -> None:
+    DOCS_HTML_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DOCS_HTML_PATH.write_text(documentation_page(), encoding="utf-8", newline="\n")
 
-    <main class="wrap doc-layout">
-      <aside class="doc-sidebar">
-        {sidebar_html}
-        <footer class="footer" style="padding: 24px 0 0; margin-top: 32px; border-top: 1px solid var(--border);">
-          <div class="footer-links" style="flex-direction: column; gap: 8px;">
-            <a href="#terms.md">Terms of Service</a>
-            <a href="#privacy.md">Privacy Policy</a>
-            <a href="#disclaimer.md">Legal Disclaimer</a>
-          </div>
-          <div style="margin-top: 16px; font-size: 11px;">FBA-Bench &copy; 2026</div>
-        </footer>
-      </aside>
 
-      <section class="doc-main">
-        <h1 style="position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden;">FBA-Bench Documentation</h1>
-        <div id="docContent" class="doc-content">
-          <div class="muted">Loading documentation...</div>
-        </div>
-      </section>
-    </main>
-
-    <script>
-      const contentDiv = document.getElementById('docContent');
-      const navLinks = document.querySelectorAll('.doc-nav-link');
-
-      async function loadDoc(filename) {{
-        const source = new URL(filename, 'https://github.com/Bender1011001/FBA-Bench/blob/main/docs/');
-        contentDiv.textContent = 'Loading ' + filename + '…';
-
-        // Update active state in sidebar
-        navLinks.forEach(link => {{
-          if (link.getAttribute('data-file') === filename) {{
-            link.classList.add('active');
-          }} else {{
-            link.classList.remove('active');
-          }}
-        }});
-
-        try {{
-          const res = await fetch('../' + filename, {{ cache: 'no-cache' }});
-          if (!res.ok) throw new Error('Failed to load ' + filename);
-          const md = await res.text();
-          if ((location.hash.slice(1) || 'README.md') !== filename) return;
-          if (window.marked) {{
-            contentDiv.innerHTML = window.marked.parse(md);
-            for (const anchor of contentDiv.querySelectorAll('a[href]')) {{
-              const href = anchor.getAttribute('href');
-              const linked = [...navLinks].find(a => a.dataset.file === href);
-              anchor.href = linked ? linked.href : new URL(href, source).href;
-            }}
-            if (window.Prism) window.Prism.highlightAllUnder(contentDiv);
-          }} else {{
-            const fallback = document.createElement('pre');
-            fallback.style.whiteSpace = 'pre-wrap';
-            fallback.style.overflowWrap = 'anywhere';
-            fallback.textContent = md;
-            contentDiv.replaceChildren(fallback);
-          }}
-
-          // Reset scroll
-          window.scrollTo(0, 0);
-        }} catch (e) {{
-          contentDiv.textContent = 'Unable to load this document. Open the documentation overview from the navigation.';
-        }}
-      }}
-
-      function handleRoute() {{
-        const hash = window.location.hash.substring(1);
-        const target = hash || 'README.md';
-        if (![...navLinks].some(a => a.dataset.file === target)) {{
-          location.replace('#README.md');
-          return;
-        }}
-        loadDoc(target);
-      }}
-
-      window.addEventListener('hashchange', handleRoute);
-      handleRoute(); // Initial load
-    </script>
-  </body>
-</html>
-"""
-    DOCS_HTML_PATH.write_text(html, encoding="utf-8")
+def contact_page() -> str:
+    seo = _seo_tags(
+        title="Contact · FBA-Bench",
+        description="Ask about FBA-Bench or report a reproducible simulation issue.",
+        canonical_path="/contact.html",
+        theme_color="#f7f8f4",
+        icon_href="studio/mark.svg",
+    )
+    template = (ROOT_DIR / "site/contact.html.in").read_text(encoding="utf-8")
+    return template.replace("{{SEO}}", seo.strip())
 
 
 def write_contact_html() -> None:
-    DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    seo = _seo_tags(
-        title="FBA-Bench | Contact",
-        description="Send a message to the FBA-Bench maintainer.",
-        canonical_path="/contact.html",
-        theme_color="#0a0a0a",
-        icon_href="favicon.svg",
-    )
-
-    html = f"""<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>FBA-Bench | Contact</title>
-{seo}
-    <link rel="stylesheet" href="style.css" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
-  </head>
-  <body>
-    <div class="bg-grid" aria-hidden="true"></div>
-
-    <header class="wrap header">
-      <div class="brand">
-        <div class="logo">FBA</div>
-        <div class="brand-text">
-          <div class="title">FBA-Bench</div>
-          <div class="sub">Contact</div>
-        </div>
-      </div>
-      <div class="right">
-        <a href="index.html" class="chip">Pricing experiment</a>
-        <a href="docs/" class="chip">Docs</a>
-      </div>
-    </header>
-
-    <main class="wrap">
-      <section class="panel">
-        <h1 style="position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden;">Contact FBA-Bench</h1>
-        <div class="panel-h">
-          <div class="panel-title">Send a message</div>
-          <div class="panel-note">This posts to <span class="mono">/api/v1/contact</span> when the API is available.</div>
-        </div>
-
-        <div class="contact-grid">
-          <form id="contactForm" class="contact-form" autocomplete="on" novalidate>
-            <label class="field">
-              <div class="field-k">Your name (optional)</div>
-              <input name="name" type="text" maxlength="255" placeholder="Jane Doe" />
-            </label>
-
-            <label class="field">
-              <div class="field-k">Your email</div>
-              <input name="email" type="email" maxlength="255" placeholder="you@example.com" required />
-            </label>
-
-            <label class="field">
-              <div class="field-k">Subject (optional)</div>
-              <input name="subject" type="text" maxlength="255" placeholder="Quick question about FBA-Bench" />
-            </label>
-
-            <label class="field">
-              <div class="field-k">Message</div>
-              <textarea name="message" rows="8" maxlength="10000" placeholder="Write your message..." required></textarea>
-            </label>
-
-            <!-- Honeypot: bots will often fill it -->
-            <label class="field hp" aria-hidden="true">
-              <div class="field-k">Company</div>
-              <input name="company" type="text" tabindex="-1" autocomplete="off" />
-            </label>
-
-            <div class="actions">
-              <button class="btn" type="submit">Send</button>
-              <a class="chip" href="https://github.com/Bender1011001/FBA-Bench" target="_blank" rel="noreferrer">github</a>
-            </div>
-
-            <div id="contactStatus" class="muted" style="margin-top: 12px;">Ready.</div>
-          </form>
-
-          <div class="contact-side">
-            <div class="card">
-              <div class="card-k">Fallback</div>
-              <div class="card-v">If the API is not running (e.g., GitHub Pages), this form cannot deliver. Email: support [at] fbabench [dot] com.</div>
-            </div>
-            <div class="card">
-              <div class="card-k">Privacy</div>
-              <div class="card-v">Messages may be stored on the server to help respond.</div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <script>
-      const form = document.getElementById("contactForm");
-      const statusEl = document.getElementById("contactStatus");
-
-      function setStatus(text, cls) {{
-        statusEl.className = cls || "muted";
-        statusEl.textContent = text;
-      }}
-
-      async function postJson(url, data) {{
-        const res = await fetch(url, {{
-          method: "POST",
-          headers: {{ "Content-Type": "application/json" }},
-          body: JSON.stringify(data),
-        }});
-        const contentType = res.headers.get("content-type") || "";
-        const body = contentType.includes("application/json") ? await res.json() : await res.text();
-        if (!res.ok) {{
-          const msg = (body && body.detail) ? body.detail : ("HTTP " + res.status);
-          throw new Error(msg);
-        }}
-        return body;
-      }}
-
-      form.addEventListener("submit", async (e) => {{
-        e.preventDefault();
-        const fd = new FormData(form);
-        const payload = {{
-          name: (fd.get("name") || "").toString(),
-          email: (fd.get("email") || "").toString(),
-          subject: (fd.get("subject") || "").toString(),
-          message: (fd.get("message") || "").toString(),
-          hp: (fd.get("company") || "").toString(),
-          source: window.location.pathname,
-        }};
-
-        setStatus("Sending...", "muted");
-        try {{
-          await postJson("/api/v1/contact", payload);
-          form.reset();
-          setStatus("Sent.", "q-good");
-        }} catch (err) {{
-          setStatus("Could not send via API (" + err.message + "). Try again later.", "q-warn");
-        }}
-      }});
-    </script>
-  </body>
-</html>
-"""
-
-    CONTACT_PATH.write_text(html, encoding="utf-8")
+    CONTACT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONTACT_PATH.write_text(contact_page(), encoding="utf-8", newline="\n")
 
 
 def main() -> int:
@@ -627,7 +398,7 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify the pricing page, Studio engine, replays, offline ZIP and derived JSON without writing files",
+        help="Verify the pricing page, documentation, contact page, Studio engine, replays, offline ZIP and derived JSON without writing files",
     )
     parser.add_argument(
         "--json", action="store_true", help="Print a structured build summary"
@@ -636,9 +407,9 @@ def main() -> int:
     if args.check:
         current = site_matches()
         message = (
-            "Study, Studio and snapshots match their inputs"
+            "Study, guides, contact page, Studio and snapshots match their inputs"
             if current
-            else "Stale study, engine, replays, offline ZIP or derived JSON. Run python generate_github_pages.py"
+            else "Stale study, guide, contact page, engine, replays, offline ZIP or derived JSON. Run python generate_github_pages.py"
         )
         print(json.dumps({"ok": current, "message": message}) if args.json else message)
         return 0 if current else 1

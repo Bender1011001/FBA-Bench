@@ -161,3 +161,40 @@ def test_previews_for_different_runs_cannot_receive_a_shared_rank():
     result = publisher.build_leaderboard(rows, run_id=None, tier="T2", active=False)
     assert result["ranked"] is False
     assert all(row["rank"] is None for row in result["rankings"])
+
+
+def test_guide_index_routes_have_one_source_each():
+    import re
+    import generate_github_pages as site
+
+    docs = site.documentation_page()
+    names = re.findall('data-file="([^"]+)"', docs)
+    assert names and len(names) == len(set(names))
+    assert {"README.md", "STARTUP.md", "scenarios_system.md", "api/README.md"} <= set(
+        names
+    )
+    for name in names:
+        assert (ROOT / "docs" / name).is_file()
+        assert docs.count(f'href="#{name}"') >= 1
+    assert "{{NAVIGATION}}" not in docs and "{{SEO}}" not in docs
+
+
+@pytest.mark.parametrize(
+    ("key", "render"),
+    [("DOCS_HTML_PATH", "documentation_page"), ("CONTACT_PATH", "contact_page")],
+)
+def test_site_check_detects_stale_auxiliary_pages(tmp_path, monkeypatch, key, render):
+    import generate_github_pages as site
+
+    original = getattr(site, key)
+    current = getattr(site, render)()
+    assert current == original.read_text(encoding="utf8")
+    output = tmp_path / original.name
+    output.write_text(current, encoding="utf8")
+    if key == "DOCS_HTML_PATH":
+        for file in ("guide.js", "guide.css"):
+            (tmp_path / file).write_bytes((original.parent / file).read_bytes())
+    monkeypatch.setattr(site, key, output)
+    assert site.site_matches()
+    output.write_text("previous version", encoding="utf8")
+    assert not site.site_matches()
