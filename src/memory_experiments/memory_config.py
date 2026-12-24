@@ -140,6 +140,15 @@ class MemoryConfig:
     # Validation thresholds for memory consistency checks
     validation_config: ValidationConfig = field(default_factory=ValidationConfig)
 
+    reflection_history_size: int = 20
+    reflection_quality_weights: Dict[str, float] = field(default_factory=dict)
+
+    # Local consolidation controls are serialized with every condition.
+    consolidation_weights: Dict[str, Any] = field(default_factory=dict)
+    promotion_score_threshold: float = 0.0
+    discard_low_importance_threshold: float = 0.0
+    randomization_seed: Optional[int] = None
+
     @classmethod
     def from_yaml(cls, filepath: str) -> "MemoryConfig":
         """Load memory configuration from YAML file."""
@@ -179,6 +188,18 @@ class MemoryConfig:
             consolidation_percentage=memory_settings.get(
                 "consolidation_percentage", 0.3
             ),
+            reflection_history_size=memory_settings.get("reflection_history_size", 20),
+            reflection_quality_weights=memory_settings.get(
+                "reflection_quality_weights", {}
+            ),
+            consolidation_weights=memory_settings.get("consolidation_weights", {}),
+            promotion_score_threshold=memory_settings.get(
+                "promotion_score_threshold", 0.0
+            ),
+            discard_low_importance_threshold=memory_settings.get(
+                "discard_low_importance_threshold", 0.0
+            ),
+            randomization_seed=memory_settings.get("randomization_seed", None),
             max_retrieval_events=memory_settings.get("max_retrieval_events", 20),
             retrieval_relevance_threshold=memory_settings.get(
                 "retrieval_relevance_threshold", 0.7
@@ -234,6 +255,12 @@ class MemoryConfig:
                 "reflection_frequency_hours": self.reflection_frequency_hours,
                 "consolidation_algorithm": self.consolidation_algorithm.value,
                 "consolidation_percentage": self.consolidation_percentage,
+                "reflection_history_size": self.reflection_history_size,
+                "reflection_quality_weights": self.reflection_quality_weights,
+                "consolidation_weights": self.consolidation_weights,
+                "promotion_score_threshold": self.promotion_score_threshold,
+                "discard_low_importance_threshold": self.discard_low_importance_threshold,
+                "randomization_seed": self.randomization_seed,
                 "max_retrieval_events": self.max_retrieval_events,
                 "retrieval_relevance_threshold": self.retrieval_relevance_threshold,
                 "vector_store_enabled": self.vector_store_enabled,

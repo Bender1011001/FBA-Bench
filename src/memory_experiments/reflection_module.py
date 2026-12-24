@@ -8,20 +8,20 @@ It also includes an advanced structured reflection system for cognitive analysis
 
 import json
 import logging
+import math
 import random
 import statistics  # For calculating averages in quality metrics
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from fba_events import BaseEvent  # Corrected import path
-from fba_events.bus import EventBus  # Corrected import path
+from fba_events.bus import EventBus, get_event_bus
 from llm_interface.contract import BaseLLMClient  # Added import for BaseLLMClient
 
-from .dual_memory_manager import DualMemoryManager, MemoryEvent
+from .dual_memory_manager import DualMemoryManager, MemoryEvent, utc
 from .memory_config import ConsolidationAlgorithm, MemoryConfig
 
 logger = logging.getLogger(__name__)
@@ -43,8 +43,8 @@ class ReflectionInsight:
     title: str
     description: str
     evidence: List[str]  # Supporting evidence from analysis
-    confidence: float  # 0.0 to 1.0
-    actionability: float  # How actionable this insight is
+    confidence: Optional[float]  # None for descriptive records
+    actionability: Optional[float]  # None without a measured intervention
     priority: str = "medium"  # "low", "medium", "high", "critical"
     suggested_actions: List[str] = field(default_factory=list)
     insight_id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -104,9 +104,10 @@ class StructuredReflectionResult:
     high_priority_adjustments: int = 0
 
     # Reflection quality metrics
-    analysis_depth_score: float = 0.0
-    insight_novelty_score: float = 0.0
-    actionability_score: float = 0.0
+    analysis_depth_score: Optional[float] = None
+    insight_novelty_score: Optional[float] = None
+    actionability_score: Optional[float] = None
+    analysis: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -135,7 +136,10 @@ class ConsolidationAlgorithmBase(ABC):
 
     @abstractmethod
     async def score_memories(
-        self, memories: List[MemoryEvent], config: MemoryConfig
+        self,
+        memories: List[MemoryEvent],
+        config: MemoryConfig,
+        current_time: Optional[datetime] = None,
     ) -> Dict[str, float]:
         """
         Score memories for consolidation priority.
@@ -157,11 +161,18 @@ class ImportanceScoreAlgorithm(ConsolidationAlgorithmBase):
     """Consolidation based on memory importance scores."""
 
     async def score_memories(
-        self, memories: List[MemoryEvent], config: MemoryConfig
+        self,
+        memories: List[MemoryEvent],
+        config: MemoryConfig,
+        current_time: Optional[datetime] = None,
     ) -> Dict[str, float]:
         """Score memories based on their importance scores and configurable weights."""
-        scores = {}
-        current_time = datetime.now()
+        scores: Dict[str, float] = {}
+        current_time = (
+            utc(current_time)
+            if current_time is not None
+            else datetime.now(timezone.utc)
+        )
 
         for memory in memories:
             base_score = memory.importance_score
@@ -179,7 +190,7 @@ class ImportanceScoreAlgorithm(ConsolidationAlgorithmBase):
             recency_boost = 0.0
             if memory.last_accessed:
                 hours_since_access = (
-                    current_time - memory.last_accessed
+                    current_time - utc(memory.last_accessed)
                 ).total_seconds() / 3600
                 recency_decay_hours = config.consolidation_weights.get(
                     "recency_decay_hours", 24
@@ -212,16 +223,23 @@ class RecencyFrequencyAlgorithm(ConsolidationAlgorithmBase):
     """Consolidation based on recency and frequency of access."""
 
     async def score_memories(
-        self, memories: List[MemoryEvent], config: MemoryConfig
+        self,
+        memories: List[MemoryEvent],
+        config: MemoryConfig,
+        current_time: Optional[datetime] = None,
     ) -> Dict[str, float]:
         """Score memories using recency-frequency analysis and configurable parameters."""
-        scores = {}
-        current_time = datetime.now()
+        scores: Dict[str, float] = {}
+        current_time = (
+            utc(current_time)
+            if current_time is not None
+            else datetime.now(timezone.utc)
+        )
 
         if not memories:
             return scores
 
-        max_access_count = max((m.access_count for m in memories), default=1)
+        max_access_count = max(1, max(m.access_count for m in memories))
 
         for memory in memories:
             # Frequency component (configurable weight)
@@ -239,7 +257,7 @@ class RecencyFrequencyAlgorithm(ConsolidationAlgorithmBase):
             recency_score = 0.0
             if memory.last_accessed:
                 hours_since_access = (
-                    current_time - memory.last_accessed
+                    current_time - utc(memory.last_accessed)
                 ).total_seconds() / 3600
                 if hours_since_access < recency_decay_days * 24:
                     recency_score = max(
@@ -260,11 +278,18 @@ class StrategicValueAlgorithm(ConsolidationAlgorithmBase):
     """Consolidation based on strategic business value and configurable weights."""
 
     async def score_memories(
-        self, memories: List[MemoryEvent], config: MemoryConfig
+        self,
+        memories: List[MemoryEvent],
+        config: MemoryConfig,
+        current_time: Optional[datetime] = None,
     ) -> Dict[str, float]:
         """Score memories based on strategic business importance and configurable parameters."""
-        scores = {}
-        current_time = datetime.now()
+        scores: Dict[str, float] = {}
+        current_time = (
+            utc(current_time)
+            if current_time is not None
+            else datetime.now(timezone.utc)
+        )
 
         # Strategic event type weights (configurable from config)
         strategic_event_weights = config.consolidation_weights.get(
@@ -298,7 +323,7 @@ class StrategicValueAlgorithm(ConsolidationAlgorithmBase):
             base_weight = strategic_event_weights.get(memory.event_type, 0.3)
 
             # Adjust for memory age (configurable penalty)
-            age_days = (current_time - memory.timestamp).days
+            age_days = (current_time - utc(memory.timestamp)).days
             age_penalty_per_day = config.consolidation_weights.get(
                 "age_penalty_per_day", 0.1
             )
@@ -319,10 +344,13 @@ class RandomSelectionAlgorithm(ConsolidationAlgorithmBase):
     """Random consolidation for baseline experiments."""
 
     async def score_memories(
-        self, memories: List[MemoryEvent], config: MemoryConfig
+        self,
+        memories: List[MemoryEvent],
+        config: MemoryConfig,
+        current_time: Optional[datetime] = None,
     ) -> Dict[str, float]:
         """Assign random scores for baseline comparison."""
-        scores = {}
+        scores: Dict[str, float] = {}
         rng = random.Random(
             config.randomization_seed
         )  # Use config seed for reproducibility
@@ -379,7 +407,10 @@ Provide your response as a JSON array ONLY:
 """
 
     async def score_memories(
-        self, memories: List[MemoryEvent], config: MemoryConfig
+        self,
+        memories: List[MemoryEvent],
+        config: MemoryConfig,
+        current_time: Optional[datetime] = None,
     ) -> Dict[str, float]:
         """Score memories using LLM-based reflection."""
 
@@ -400,59 +431,32 @@ Provide your response as a JSON array ONLY:
             memories_json=memories_json
         )  # Use templating
 
+        # The injected client owns its model and generation settings. Never
+        # replace an invalid observation with a different scoring algorithm.
+        response = await self.llm_client.generate_response(prompt=full_prompt)
         try:
-            llm_response = await self.llm_client.generate_response(
-                prompt=full_prompt,
-                # Corrected: use the LLM client's model name for generation
-                model=self.llm_client.config.model,  # Assuming llm_client has a config attribute
-                temperature=config.llm_reflection_config.llm_temperature,  # Configurable
-                max_tokens=config.llm_reflection_config.llm_max_tokens,  # Configurable
-            )
-
-            response_content = (
-                llm_response.get("choices", [{}])[0].get("message", {}).get("content")
-            )
-
-            if not response_content:
-                raise ValueError("LLM reflection response content is empty.")
-
-            scores_list = json.loads(response_content)
-
-            scores = {item["event_id"]: item["strategic_score"] for item in scores_list}
-
-            # Validate scores
-            for event_id, score in scores.items():
-                if not (0.0 <= score <= 1.0):
-                    logger.warning(
-                        f"LLM returned out-of-range score {score} for {event_id}. Clamping to 0-1."
-                    )
-                    scores[event_id] = max(0.0, min(1.0, score))
-
-            if not any(scores.values()):
-                logger.warning(
-                    "LLM reflection resulted in all zero scores. Falling back to ImportanceScoreAlgorithm."
-                )
-                fallback = ImportanceScoreAlgorithm()
-                return await fallback.score_memories(memories, config)
-
-            return scores
-
-        except json.JSONDecodeError as e:
-            logger.error(
-                f"LLM reflection response was not valid JSON. Error: {e}. Response: {response_content[:500]}..."
-            )
-            logger.warning(
-                "Falling back to ImportanceScoreAlgorithm due to invalid LLM response."
-            )
-            fallback = ImportanceScoreAlgorithm()
-            return await fallback.score_memories(memories, config)
-        except Exception as e:
-            logger.error(f"Error during LLM reflection: {e}", exc_info=True)
-            logger.warning(
-                "Falling back to ImportanceScoreAlgorithm due to LLM reflection error."
-            )
-            fallback = ImportanceScoreAlgorithm()
-            return await fallback.score_memories(memories, config)
+            rows = json.loads(response["choices"][0]["message"]["content"])
+        except (KeyError, TypeError, IndexError, json.JSONDecodeError) as exc:
+            raise ValueError("Expected a JSON array of memory scores") from exc
+        ids = {m.event_id for m in memories}
+        if not isinstance(rows, list) or len(rows) != len(memories):
+            raise ValueError("Expected one score per memory")
+        scores: Dict[str, float] = {}
+        for item in rows:
+            if not isinstance(item, dict):
+                raise ValueError("Expected a score object with event_id")
+            key = item.get("event_id")
+            score = item.get("strategic_score")
+            if not isinstance(key, str) or key not in ids or key in scores:
+                raise ValueError("Unknown or duplicate event_id in memory scores")
+            if (
+                isinstance(score, bool)
+                or not isinstance(score, (float, int))
+                or not 0 <= score <= 1
+            ):
+                raise ValueError(f"Expected a score in [0, 1] for {key}")
+            scores[key] = float(score)
+        return scores
 
     def get_algorithm_name(self) -> str:
         return "llm_reflection"
@@ -484,14 +488,15 @@ class ReflectionModule:
             ConsolidationAlgorithm.RECENCY_FREQUENCY: RecencyFrequencyAlgorithm(),
             ConsolidationAlgorithm.STRATEGIC_VALUE: StrategicValueAlgorithm(),
             ConsolidationAlgorithm.RANDOM_SELECTION: RandomSelectionAlgorithm(),
-            ConsolidationAlgorithm.LLM_REFLECTION: (
-                LLMReflectionAlgorithm(llm_client)
-                if llm_client
-                else _FallbackLLMReflectionAlgorithm(
-                    "LLM client not provided for LLMReflectionAlgorithm. Falling back to importance scoring."
-                )
-            ),
         }
+        if llm_client is not None:
+            self.algorithms[ConsolidationAlgorithm.LLM_REFLECTION] = (
+                LLMReflectionAlgorithm(llm_client)
+            )
+        if config.consolidation_algorithm not in self.algorithms:
+            raise ValueError(
+                "Choose a local consolidation algorithm or inject a client explicitly"
+            )
 
         # Reflection statistics
         self.reflection_history: List[ConsolidationResult] = []
@@ -511,18 +516,23 @@ class ReflectionModule:
         Returns:
             ConsolidationResult with details about the consolidation process.
         """
-        current_time = current_time or datetime.now()
+        current_time = (
+            utc(current_time) if current_time is not None else self.memory_manager.now()
+        )
 
         logger.info(
             f"Starting memory consolidation for agent {self.agent_id} at {current_time}"
         )
 
-        candidate_memories = await self.memory_manager.get_memories_for_promotion()
+        candidate_memories = await self.memory_manager.get_memories_for_promotion(
+            current_time
+        )
 
         if not candidate_memories:
             logger.info(
                 "No memories available for consolidation. Skipping consolidation."
             )
+            self.memory_manager.last_reflection_time = current_time
             return ConsolidationResult(
                 memories_considered=0,
                 memories_promoted=0,
@@ -534,45 +544,42 @@ class ReflectionModule:
 
         algorithm = self.algorithms.get(self.config.consolidation_algorithm)
         if not algorithm:
-            logger.error(
-                f"Configured consolidation algorithm {self.config.consolidation_algorithm.value} not found."
-            )
-            # Fallback to a default algorithm if the configured one is missing (e.g., ImportanceScoreAlgorithm)
-            algorithm = ImportanceScoreAlgorithm()
-
-        logger.debug(f"Using consolidation algorithm: {algorithm.get_algorithm_name()}")
-        memory_scores = await algorithm.score_memories(candidate_memories, self.config)
-
-        # Select memories for promotion based on scores and configured thresholds
-        memories_to_promote = await self._select_memories_for_promotion(
-            candidate_memories, memory_scores
-        )
-
-        promote_success = await self.memory_manager.promote_memories(
-            memories_to_promote
-        )
-        if not promote_success:
-            logger.warning(
-                "Memory promotion encountered issues, not all memories might be promoted."
+            raise ValueError(
+                f"Unavailable consolidation algorithm {self.config.consolidation_algorithm}"
             )
 
-        # Determine which memories to discard from short-term based on configured policy
-        memories_to_discard = [
+        # An expired entry cannot return to service through promotion.
+        eligible = [
             m
             for m in candidate_memories
-            if m.event_id not in [p.event_id for p in memories_to_promote]
-            and self._should_discard_memory(m, current_time)
+            if not self._should_discard_memory(m, current_time)
+        ]
+        memory_scores = (
+            (await algorithm.score_memories(eligible, self.config, current_time))
+            if eligible
+            else {}
+        )
+        memories_to_promote = await self._select_memories_for_promotion(
+            eligible, memory_scores
+        )
+        if not await self.memory_manager.promote_memories(
+            memories_to_promote, current_time
+        ):
+            raise RuntimeError("Memory promotion did not complete")
+        eligible_ids = {m.event_id for m in eligible}
+        memories_to_discard = [
+            m for m in candidate_memories if m.event_id not in eligible_ids
         ]
 
         if memories_to_discard:
             memory_ids_to_discard = [m.event_id for m in memories_to_discard]
             await self.memory_manager.short_term_store.remove(memory_ids_to_discard)
             logger.debug(
-                f"Removed {len(memories_ids_to_discard)} old memories from short-term store"
+                f"Removed {len(memory_ids_to_discard)} old memories from short-term store"
             )
 
         quality_metrics = await self._calculate_quality_metrics(
-            candidate_memories, memories_to_promote, memory_scores
+            eligible, memories_to_promote, memory_scores
         )
 
         result = ConsolidationResult(
@@ -612,9 +619,7 @@ class ReflectionModule:
         total_candidates = len(candidate_memories)
 
         # Determine max promotions based on consolidation percentage
-        consolidation_percentage = (
-            self.config.consolidation_config.consolidation_percentage
-        )
+        consolidation_percentage = self.config.consolidation_percentage
         max_promotions_by_percentage = int(total_candidates * consolidation_percentage)
 
         # Check long-term memory capacity
@@ -627,10 +632,10 @@ class ReflectionModule:
         max_promotions = min(max_promotions_by_percentage, available_capacity)
 
         promotion_threshold = (
-            self.config.consolidation_config.promotion_score_threshold
+            self.config.promotion_score_threshold
         )  # Configurable threshold
 
-        memories_to_promote = []
+        memories_to_promote: List[MemoryEvent] = []
         for memory, score in scored_memories:
             if len(memories_to_promote) >= max_promotions:
                 break  # Capacity reached
@@ -645,15 +650,13 @@ class ReflectionModule:
         """Determine if a memory should be discarded from short-term storage based on config."""
 
         # Check if memory has exceeded short-term retention period
-        age = current_time - memory.timestamp
+        age = current_time - utc(memory.timestamp)
         max_age = timedelta(days=self.config.short_term_retention_days)
-        if age > max_age:
+        if self.config.short_term_retention_days > 0 and age >= max_age:
             return True
 
         # Check if memory has low importance and hasn't been accessed (configurable thresholds)
-        low_importance_threshold = (
-            self.config.consolidation_config.discard_low_importance_threshold
-        )
+        low_importance_threshold = self.config.discard_low_importance_threshold
         if (
             memory.importance_score < low_importance_threshold
             and memory.access_count == 0
@@ -787,29 +790,12 @@ class ReflectionModule:
         logger.info("Reflection history cleared")
 
 
-# Fallback for LLMReflectionAlgorithm if no LLM client is provided
-class _FallbackLLMReflectionAlgorithm(ConsolidationAlgorithmBase):
-    def __init__(self, reason: str = "LLM client not available."):
-        self.reason = reason
-        logger.warning(f"Using FallbackLLMReflectionAlgorithm: {self.reason}")
+class ReflectionComponent:
+    """Describe observed decisions without assigning causes, confidence or policy gains.
 
-    async def score_memories(
-        self, memories: List[MemoryEvent], config: MemoryConfig
-    ) -> Dict[str, float]:
-        logger.warning(
-            "FallbackLLMReflectionAlgorithm engaged. Scoring memories using ImportanceScoreAlgorithm."
-        )
-        importance_algo = ImportanceScoreAlgorithm()
-        return await importance_algo.score_memories(memories, config)
-
-    def get_algorithm_name(self) -> str:
-        return "llm_reflection_fallback"
-
-
-class ReflectionComponent:  # Refactored from StructuredReflectionLoop
-    """
-    Manages structured reflection processing within the agent.
-    Delegates insight generation and policy adjustments to specialized handlers.
+    Callers supply one window of events and decisions at a time. Scored
+    decisions require an explicit boolean outcome. Performance comparisons
+    require two consecutive, finite observations from the same agent.
     """
 
     def __init__(
@@ -824,6 +810,17 @@ class ReflectionComponent:  # Refactored from StructuredReflectionLoop
         self.config = config
         self.event_bus = event_bus
         self.reflection_history: List[StructuredReflectionResult] = []
+        self.last_reflection_time: Optional[datetime] = None
+
+    def get_reflection_status(self) -> Dict[str, Any]:
+        return {
+            "total_reflections": len(self.reflection_history),
+            "last_reflection_time": (
+                self.last_reflection_time.isoformat()
+                if self.last_reflection_time
+                else None
+            ),
+        }
 
     async def perform_structured_reflection(
         self,
@@ -836,186 +833,103 @@ class ReflectionComponent:  # Refactored from StructuredReflectionLoop
         """
         Performs a comprehensive structured reflection cycle.
         """
-        analysis_period_start = current_time - timedelta(
-            hours=self.config.structured_reflection_config.analysis_period_hours
+        now = utc(current_time)
+        start = self.last_reflection_time or now - timedelta(
+            hours=self.config.reflection_frequency_hours
         )
-        if (
-            self.last_reflection_time
-        ):  # Check if last reflection time is set for longer running agents
-            analysis_period_start = self.last_reflection_time
-
-        # Step 1: Gather and Analyze Data
-        # Assume sim_events and agent_decisions are already filtered for the analysis period by caller
-        decision_analysis = await self._analyze_recent_decisions(
+        if now < start:
+            raise ValueError("Reflection time cannot precede the previous window")
+        analysis = await self._analyze_recent_decisions(
             agent_decisions, current_performance
         )
-
-        # Step 2: Generate Insights
-        insights = await self._generate_insights(
-            decision_analysis, sim_events, current_time
-        )
-
-        # Step 3: Generate Policy Adjustments
-        policy_adjustments = await self._generate_policy_adjustments(
-            insights, current_performance, current_time
-        )
-
-        # Step 4: Calculate Reflection Quality Metrics
-        analysis_depth_score = self._calculate_analysis_depth_score(decision_analysis)
-        insight_novelty_score = self._calculate_insight_novelty_score(insights)
-        actionability_score = self._calculate_actionability_score(
-            insights, policy_adjustments
-        )
-
-        reflection_result = StructuredReflectionResult(
+        insights = await self._generate_insights(analysis, sim_events, now)
+        result = StructuredReflectionResult(
             agent_id=self.agent_id,
             trigger_type=trigger_type,
-            reflection_timestamp=current_time,
-            analysis_period_start=analysis_period_start,
-            analysis_period_end=current_time,
+            reflection_timestamp=now,
+            analysis_period_start=start,
+            analysis_period_end=now,
             decisions_analyzed=len(agent_decisions),
             events_processed=len(sim_events),
-            performance_metrics=current_performance,
+            performance_metrics=dict(current_performance),
+            analysis=analysis,
             insights=insights,
-            critical_insights_count=len(
-                [i for i in insights if i.priority == "critical"]
-            ),
-            policy_adjustments=policy_adjustments,
-            high_priority_adjustments=len(
-                [
-                    a
-                    for a in policy_adjustments
-                    if a.implementation_urgency == "immediate"
-                ]
-            ),
-            analysis_depth_score=analysis_depth_score,
-            insight_novelty_score=insight_novelty_score,
-            actionability_score=actionability_score,
+            critical_insights_count=sum(i.priority == "critical" for i in insights),
         )
-        self.reflection_history.append(reflection_result)
-        self.last_reflection_time = current_time  # Update current reflection time
-        return reflection_result
+        self.reflection_history.append(result)
+        self.last_reflection_time = now
+        return result
 
     async def _analyze_recent_decisions(
         self,
         agent_decisions: List[Dict[str, Any]],
         current_performance: Dict[str, float],
     ) -> Dict[str, Any]:
-        """Analyzes recent agent decisions and their outcomes."""
-        analysis: Dict[str, Any] = {
-            "analysis_timestamp": datetime.now().isoformat(),
+        previous = (
+            self.reflection_history[-1].performance_metrics.get("overall_score")
+            if self.reflection_history
+            else None
+        )
+        current = current_performance.get("overall_score")
+        if current is not None and (
+            isinstance(current, bool) or not math.isfinite(current)
+        ):
+            raise ValueError("overall_score must be a finite number")
+        trend = "unknown"
+        if current is not None and previous is not None:
+            trend = (
+                "improving"
+                if current > previous
+                else "declining" if current < previous else "stable"
+            )
+
+        by_type: Dict[str, List[Dict[str, Any]]] = {}
+        for decision in agent_decisions:
+            by_type.setdefault(
+                str(decision.get("type", "unknown_decision")), []
+            ).append(decision)
+        summaries: Dict[str, Dict[str, Any]] = {}
+        passed = 0
+        scored = 0
+        for name, rows in by_type.items():
+            outcomes = [
+                r["success"] for r in rows if isinstance(r.get("success"), bool)
+            ]
+            values = [
+                r["impact_score"]
+                for r in rows
+                if type(r.get("impact_score")) in (int, float)
+                and math.isfinite(r["impact_score"])
+            ]
+            passed += sum(outcomes)
+            scored += len(outcomes)
+            summaries[name] = {
+                "total_decisions": len(rows),
+                "scored": len(outcomes),
+                "unscored": len(rows) - len(outcomes),
+                "failures": len(outcomes) - sum(outcomes),
+                "success_rate": sum(outcomes) / len(outcomes) if outcomes else None,
+                "average_impact_score": statistics.mean(values) if values else None,
+            }
+
+        return {
             "decisions_analyzed": len(agent_decisions),
-            "performance_patterns": await self._identify_performance_patterns(
-                agent_decisions, current_performance
-            ),
-            "decision_effectiveness": await self._analyze_decision_effectiveness(
-                agent_decisions
-            ),
-            "failure_analysis": await self._analyze_decision_failures(agent_decisions),
-            "success_factors": await self._analyze_decision_successes(agent_decisions),
+            "performance_patterns": {
+                "trend": trend,
+                "previous_score": previous,
+                "current_score": current,
+            },
+            "decision_effectiveness": summaries,
+            "failure_analysis": {
+                "total_failures": scored - passed,
+                "failure_rate": (scored - passed) / scored if scored else None,
+            },
+            "success_factors": {
+                "total_successes": passed,
+                "success_rate": passed / scored if scored else None,
+            },
             "recommendations": [],
         }
-        analysis["recommendations"] = self._generate_decision_recommendations(analysis)
-        return analysis
-
-    async def _identify_performance_patterns(
-        self, decisions: List[Dict[str, Any]], performance_metrics: Dict[str, float]
-    ) -> Dict[str, Any]:
-        """Identifies patterns and trends in agent performance."""
-        patterns: Dict[str, Any] = {
-            "trend": "stable",
-            "cyclical_patterns": [],
-            "performance_drivers": [],
-            "risk_factors": [],
-        }
-
-        overall_score = performance_metrics.get("overall_score", 0.0)
-        if (
-            overall_score
-            > self.config.structured_reflection_config.performance_threshold_improving
-        ):
-            patterns["trend"] = "improving"
-        elif (
-            overall_score
-            < self.config.structured_reflection_config.performance_threshold_declining
-        ):
-            patterns["trend"] = "declining"
-
-        # Add more sophisticated pattern detection logic here (e.g., ML-based anomaly detection)
-        return patterns
-
-    async def _analyze_decision_effectiveness(
-        self, decisions: List[Dict[str, Any]]
-    ) -> Dict[str, Any]:
-        """Analyzes the effectiveness of different types of decisions."""
-        effectiveness_by_type: Dict[str, Dict[str, Any]] = {}
-        decision_outcomes: Dict[str, List[bool]] = {}  # Track True/False for success
-
-        for decision in decisions:
-            d_type = decision.get("type", "unknown_decision")
-            outcome = decision.get("success", False)  # Assuming 'success' key
-            if d_type not in decision_outcomes:
-                decision_outcomes[d_type] = []
-            decision_outcomes[d_type].append(outcome)
-
-        for d_type, outcomes_list in decision_outcomes.items():
-            success_rate = (
-                sum(outcomes_list) / len(outcomes_list) if outcomes_list else 0.0
-            )
-            effectiveness_by_type[d_type] = {
-                "total_decisions": len(outcomes_list),
-                "success_rate": success_rate,
-                "average_impact_score": (
-                    statistics.mean(
-                        [
-                            d.get("impact_score", 0.0)
-                            for d in decisions
-                            if d.get("type") == d_type
-                            and d.get("impact_score") is not None
-                        ]
-                    )
-                    if any(d.get("type") == d_type for d in decisions)
-                    else 0.0
-                ),
-            }
-        return effectiveness_by_type
-
-    async def _analyze_decision_failures(
-        self, decisions: List[Dict[str, Any]]
-    ) -> Dict[str, Any]:
-        """Analyzes patterns and root causes of failed decisions."""
-        failures = [d for d in decisions if not d.get("success", True)]
-        # More sophisticated analysis would extract failure reasons, correlate with context etc.
-        return {
-            "total_failures": len(failures),
-            "failure_rate": len(failures) / max(1, len(decisions)),
-        }
-
-    async def _analyze_decision_successes(
-        self, decisions: List[Dict[str, Any]]
-    ) -> Dict[str, Any]:
-        """Analyzes factors contributing to successful decisions."""
-        successes = [d for d in decisions if d.get("success", False)]
-        # More sophisticated analysis would extract common success factors
-        return {
-            "total_successes": len(successes),
-            "success_rate": len(successes) / max(1, len(decisions)),
-        }
-
-    def _generate_decision_recommendations(self, analysis: Dict[str, Any]) -> List[str]:
-        """Generates recommendations based on the decision analysis."""
-        recs = []
-        failure_rate = analysis.get("failure_analysis", {}).get("failure_rate", 0.0)
-        if (
-            failure_rate
-            > self.config.structured_reflection_config.failure_rate_threshold
-        ):
-            recs.append(
-                "HIGH PRIORITY: Agent is experiencing frequent failures. Implement more robust decision-making processes."
-            )
-
-        # Add more complex conditional recommendations based on patterns, effectiveness etc.
-        return recs
 
     async def _generate_insights(
         self,
@@ -1023,249 +937,47 @@ class ReflectionComponent:  # Refactored from StructuredReflectionLoop
         sim_events: List[Dict[str, Any]],
         current_time: datetime,
     ) -> List[ReflectionInsight]:
-        """Generates actionable insights from all analysis results."""
-        insights: List[ReflectionInsight] = []
+        insights = []
 
-        # Example: Insight from performance decline
-        if analysis_results.get("performance_patterns", {}).get("trend") == "declining":
+        def note(
+            category: str, title: str, detail: str, priority: str = "medium"
+        ) -> None:
             insights.append(
                 ReflectionInsight(
-                    category="performance",
-                    title="Sustained Performance Decline",
-                    description="Agent's overall performance metrics have shown a sustained declining trend over the analysis period.",
-                    evidence=[
-                        f"Performance metrics: {analysis_results['performance_patterns']}"
-                    ],
-                    confidence=0.9,
-                    actionability=0.8,
-                    priority="critical",  # High priority for performance issues
-                    suggested_actions=[
-                        "Initiate comprehensive strategy review.",
-                        "Adjust market response parameters.",
-                        "Investigate external factors from recent events.",
-                    ],
+                    category=category,
+                    title=title,
+                    description=detail,
+                    evidence=[detail],
+                    confidence=None,
+                    actionability=None,
+                    priority=priority,
                     created_at=current_time,
                 )
             )
 
-        # Example: Insight from high failure rate in a specific decision type
-        for d_type, effectiveness in analysis_results.get(
-            "decision_effectiveness", {}
-        ).items():
-            if (
-                effectiveness.get("success_rate", 1.0)
-                < self.config.structured_reflection_config.decision_failure_rate_threshold
-            ):
-                insights.append(
-                    ReflectionInsight(
-                        category="behavior",
-                        title=f"Suboptimal {d_type.replace('_', ' ').title()} Decisions",
-                        description=f"Agent consistently struggles with '{d_type}' decisions, indicated by a low success rate of {effectiveness.get('success_rate', 0.0):.2f}.",
-                        evidence=[
-                            f"Decision type: {d_type}, Success rate: {effectiveness.get('success_rate', 0.0):.2f}"
-                        ],
-                        confidence=0.85,
-                        actionability=0.75,
-                        priority="high",
-                        suggested_actions=[
-                            f"Re-evaluate '{d_type}' decision logic.",
-                            "Gather more contextual data before '{d_type}' actions.",
-                        ],
-                        created_at=current_time,
-                    )
-                )
-
-        # Add insights related to memory context from sim_events (placeholder concept)
-        for event in sim_events:
-            if "BudgetExceeded" in event.get(
-                "event_type", ""
-            ):  # Example: critical event triggering insight
-                insights.append(
-                    ReflectionInsight(
-                        category="environment",
-                        title="Budget Constraint Violation Detected",
-                        description="A critical event, BudgetExceeded, occurred during the analysis period.",
-                        evidence=[f"Event: {event}"],
-                        confidence=0.95,
-                        actionability=0.9,
-                        priority="critical",
-                        suggested_actions=[
-                            "Review agent budgeting strategy.",
-                            "Optimize resource allocation.",
-                        ],
-                        created_at=current_time,
-                    )
-                )
-
-        # Rank all generated insights
-        return await self._rank_insights_by_priority(insights)
-
-    async def _generate_policy_adjustments(
-        self,
-        insights: List[ReflectionInsight],
-        current_performance: Dict[str, float],
-        current_time: datetime,
-    ) -> List[PolicyAdjustment]:
-        """Generates concrete policy adjustments based on high-priority insights."""
-        adjustments: List[PolicyAdjustment] = []
-
-        for insight in insights:
-            if insight.priority in ["high", "critical"] and insight.suggested_actions:
-                # Example: Adjust pricing policy if performance is declining due to price issues
-                if (
-                    "performance" in insight.category.lower()
-                    and insight.title == "Sustained Performance Decline"
-                    and current_performance.get("profit_margin", 0.0)
-                    < self.config.structured_reflection_config.min_acceptable_profit_margin
-                ):
-                    adjustments.append(
-                        PolicyAdjustment(
-                            policy_area="pricing",
-                            current_parameters={"strategy": "dynamic_pricing"},
-                            recommended_parameters={
-                                "strategy": "cost_plus_pricing_stable"
-                            },
-                            rationale=f"Performance decline linked to aggressive dynamic pricing under unstable market conditions. Insight: {insight.title}",
-                            expected_impact={"profit_margin": 0.02, "stability": 0.1},
-                            confidence=insight.confidence,
-                            implementation_urgency="immediate",
-                            created_at=current_time,
-                        )
-                    )
-
-                # Example: Adjust risk management policy for high failure rates
-                if (
-                    "risk" in insight.category.lower()
-                    and insight.title == "High Decision Failure Rate"
-                ):
-                    adjustments.append(
-                        PolicyAdjustment(
-                            policy_area="risk_management",
-                            current_parameters={"risk_assessment_level": "basic"},
-                            recommended_parameters={
-                                "risk_assessment_level": "enhanced",
-                                "pre_action_validation_enabled": True,
-                            },
-                            rationale=f"Systematic decision failures detected. Enhanced risk assessment and pre-action validation needed. Insight: {insight.title}",
-                            expected_impact={
-                                "failure_rate": -0.15,
-                                "decision_quality": 0.1,
-                            },
-                            confidence=insight.confidence,
-                            implementation_urgency="immediate",
-                            created_at=current_time,
-                        )
-                    )
-
-        return await self._validate_policy_adjustments(adjustments)
-
-    async def _rank_insights_by_priority(
-        self, insights: List[ReflectionInsight]
-    ) -> List[ReflectionInsight]:
-        """Ranks insights based on priority, confidence, and actionability."""
-        priority_weights = (
-            self.config.structured_reflection_config.insight_priority_weights
-        )
-
-        def insight_score(insight):
-            p_weight = priority_weights.get(insight.priority, 1)
-            return p_weight * insight.confidence * insight.actionability
-
-        return sorted(insights, key=insight_score, reverse=True)
-
-    def _calculate_analysis_depth_score(self, analysis: Dict[str, Any]) -> float:
-        """Calculates a score for how deep and comprehensive the analysis was."""
-        score = 0.0
-        if analysis.get("decisions_analyzed", 0) > 0:
-            score += 0.2
-        if analysis.get("performance_patterns"):
-            score += 0.2
-        if analysis.get("decision_effectiveness"):
-            score += 0.2
-        if analysis.get("failure_analysis", {}).get("total_failures", 0) > 0:
-            score += 0.2
-        if analysis.get("success_factors", {}).get("total_successes", 0) > 0:
-            score += 0.2
-        return min(1.0, score)
-
-    def _calculate_insight_novelty_score(
-        self, insights: List[ReflectionInsight]
-    ) -> float:
-        """Calculates a score for how novel the generated insights are."""
-        if not insights:
-            return 0.0
-
-        unique_titles = set(insight.title for insight in insights)
-        # Placeholder: a more advanced implementation would compare against a historical log of insights
-        return min(
-            1.0, len(unique_titles) / (len(insights) + 1e-6) + (len(insights) > 0) * 0.2
-        )  # Bonus for any insights
-
-    def _calculate_actionability_score(
-        self, insights: List[ReflectionInsight], adjustments: List[PolicyAdjustment]
-    ) -> float:
-        """Calculates a score for how actionable the reflection results are."""
-        if not insights and not adjustments:
-            return 0.0
-
-        avg_insight_actionability = (
-            statistics.mean([i.actionability for i in insights]) if insights else 0.0
-        )
-        adjustment_clarity_score = (
-            statistics.mean([a.confidence for a in adjustments]) if adjustments else 0.0
-        )
-
-        num_high_priority_adjustments = len(
-            [a for a in adjustments if a.implementation_urgency == "immediate"]
-        )
-
-        # Composite score
-        score = (
-            avg_insight_actionability * 0.5
-            + adjustment_clarity_score * 0.3
-            + (num_high_priority_adjustments / max(1, len(insights))) * 0.2
-        )
-
-        return min(1.0, score)
-
-    async def _validate_policy_adjustments(
-        self, adjustments: List[PolicyAdjustment]
-    ) -> List[PolicyAdjustment]:
-        """Validates and filters policy adjustments based on confidence and other criteria."""
-        validated = []
-        min_confidence = (
-            self.config.structured_reflection_config.policy_adjustment_min_confidence
-        )
-
-        for adjustment in adjustments:
-            if adjustment.confidence >= min_confidence:
-                validated.append(adjustment)
-            else:
-                logger.warning(
-                    f"Policy adjustment {adjustment.adjustment_id} for '{adjustment.policy_area}' excluded due to low confidence: {adjustment.confidence:.2f}"
-                )
-        return validated
-
-    async def _publish_reflection_completed_event(
-        self, reflection_result: StructuredReflectionResult
-    ):
-        """Publishes an event when structured reflection is completed."""
-        event_data = reflection_result.to_dict()  # Use to_dict for full serialization
-
-        try:
-            await self.event_bus.publish(
-                BaseEvent(
-                    event_id=reflection_result.reflection_id,
-                    timestamp=reflection_result.reflection_timestamp,
-                    event_type="AgentStructuredReflectionCompleted",  # Specific event type
-                    data=event_data,
-                )
+        count = sum(event.get("event_type") == "BudgetExceeded" for event in sim_events)
+        if count:
+            note(
+                "environment",
+                "Budget exceeded",
+                f"The window contains {count} BudgetExceeded events.",
+                "critical",
             )
-        except Exception as e:
-            logger.error(
-                f"Failed to publish structured reflection completed event: {e}",
-                exc_info=True,
+        pattern = analysis_results.get("performance_patterns", {})
+        if pattern.get("trend") == "declining":
+            note(
+                "performance",
+                "Lower score than the previous window",
+                f"The overall score changed from {pattern['previous_score']} to {pattern['current_score']}.",
             )
+        for name, row in analysis_results.get("decision_effectiveness", {}).items():
+            if row.get("failures"):
+                note(
+                    "behavior",
+                    f"Failed decisions for {name}",
+                    f"{row['failures']} of {row['scored']} scored decisions failed. {row['unscored']} had no recorded outcome.",
+                )
+        return insights
 
 
 class StructuredReflectionLoop:  # Old class name, now an alias/wrapper for ReflectionComponent
@@ -1295,7 +1007,10 @@ class StructuredReflectionLoop:  # Old class name, now an alias/wrapper for Refl
 
         # Expose relevant attributes for compatibility, if any were accessed directly
         self.reflection_history = self._component.reflection_history
-        self.last_reflection_time = self._component.last_reflection_time
+
+    @property
+    def last_reflection_time(self) -> Optional[datetime]:
+        return self._component.last_reflection_time
 
     def get_reflection_status(self) -> Dict[str, Any]:
         return {
@@ -1312,5 +1027,5 @@ class StructuredReflectionLoop:  # Old class name, now an alias/wrapper for Refl
         self, analysis_results: Dict[str, Any]
     ) -> List[ReflectionInsight]:
         return await self._component._generate_insights(
-            analysis_results, [], datetime.now()
-        )  # Placeholder for sim_events
+            analysis_results, [], self._component.memory_manager.now()
+        )

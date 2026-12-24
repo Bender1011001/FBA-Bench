@@ -1,801 +1,247 @@
+"""Paired action-recall experiments using injected agents and scoring functions.
+
+Each tick advances one synthetic hour. The scenario is an opaque label for the
+agent. No market, provider, or model is launched by the runner.
+"""
+
 from __future__ import annotations
 
-"""
-Experiment Runner
-
-A/B testing framework for memory experiments, enabling systematic comparison
-of different memory configurations and their impact on agent performance.
-"""
-
 import asyncio
+import inspect
 import json
-import logging
-import random
-import statistics  # Import statistics for actual metric calculations
+import math
+import re
+import statistics
+from collections.abc import Awaitable, Callable, Mapping
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+from numbers import Real
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from tempfile import TemporaryDirectory
+from time import perf_counter
+from typing import Any, Protocol
 
-from fba_events.bus import EventBus  # Corrected import path
+from scipy.stats import t
 
-from .memory_config import MemoryConfig
+from fba_events.base import BaseEvent
+from fba_events.bus import EventBus
+
+from .memory_config import ConsolidationAlgorithm, MemoryConfig
 from .memory_enforcer import MemoryEnforcer
-from .statistical_analyzer import StatisticalAnalyzer
 
-if TYPE_CHECKING:
-    from benchmarking.agents.unified_agent import BaseAgent
 
-logger = logging.getLogger(__name__)
+class TrialAgent(Protocol):
+    async def decide_action(
+        self, observation: dict[str, Any], enforcer: MemoryEnforcer
+    ) -> Any:
+        """Return a JSON-compatible value or an action with to_dict()."""
+        ...
+
+
+Scores = Mapping[str, Any]
+Scorer = Callable[[dict[str, Any], MemoryEnforcer], Scores | Awaitable[Scores]]
+START = datetime(2000, 1, 1, tzinfo=timezone.utc)
+
+
+@dataclass
+class ActionEvent(BaseEvent):
+    tick: int
+    action: Any
+
+    def to_summary_dict(self) -> dict[str, Any]:
+        return {
+            "event_type": type(self).__name__,
+            "tick_number": self.tick,
+            "agent_action": self.action,
+            "timestamp": self.timestamp.isoformat(),
+        }
 
 
 @dataclass
 class ExperimentConfig:
-    """Configuration for a memory experiment."""
-
     experiment_id: str
     name: str
     description: str
-
-    # Experiment parameters
-    memory_configs: List[MemoryConfig]
+    memory_configs: list[MemoryConfig]
     baseline_config: MemoryConfig
-    agent_type: str  # Type or identifier for the agent under test
-    scenario_config: str  # Configuration for the simulation scenario
-
-    # Statistical parameters
+    agent_type: str
+    scenario_config: str
     sample_size_per_condition: int = 30
     confidence_level: float = 0.95
     min_effect_size: float = 0.1
-
-    # Experiment controls
-    randomization_seed: Optional[int] = None
+    randomization_seed: int | None = None
     max_simulation_ticks: int = 1000
-    parallel_runs: int = 1  # Number of concurrent simulation runs
-
-    # Output settings
+    parallel_runs: int = 1
     output_directory: str = "memory_experiment_results"
     save_detailed_logs: bool = True
     save_memory_traces: bool = False
+    paired_inference: bool = False
+
+    def validate(self) -> None:
+        if not re.fullmatch(
+            r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}", self.experiment_id
+        ) or self.experiment_id.endswith("."):
+            raise ValueError("experiment_id must be a single filename, e.g. recall_1")
+        if not self.memory_configs:
+            raise ValueError(
+                "memory_configs requires at least one comparison condition"
+            )
+        for name in (
+            "parallel_runs",
+            "sample_size_per_condition",
+            "max_simulation_ticks",
+        ):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer, got {value!r}")
+        if (
+            self.randomization_seed is not None
+            and type(self.randomization_seed) is not int
+        ):
+            raise ValueError("randomization_seed must be an integer or None")
+        if not 0 < self.confidence_level < 1:
+            raise ValueError("confidence_level must be strictly between 0 and 1")
+        if not math.isfinite(self.min_effect_size) or self.min_effect_size < 0:
+            raise ValueError("min_effect_size must be finite and nonnegative")
+        for memory in [*self.memory_configs, self.baseline_config]:
+            if memory.should_use_reflection():
+                if (
+                    memory.consolidation_algorithm
+                    == ConsolidationAlgorithm.LLM_REFLECTION
+                ):
+                    raise ValueError(
+                        "Trial runner requires a local consolidation_algorithm"
+                    )
+                if (
+                    memory.reflection_frequency_hours <= 0
+                    or not 0 <= memory.consolidation_percentage <= 1
+                ):
+                    raise ValueError(
+                        "Set reflection_frequency_hours > 0 and consolidation_percentage in [0, 1]"
+                    )
+            if (
+                min(
+                    memory.short_term_capacity,
+                    memory.long_term_capacity,
+                    memory.max_retrieval_events,
+                )
+                < 0
+            ):
+                raise ValueError(
+                    "Memory capacities and max_retrieval_events cannot be negative"
+                )
 
 
 @dataclass
 class ExperimentRun:
-    """Results from a single experimental run."""
-
     run_id: str
     experiment_id: str
     memory_config_name: str
     agent_id: str
-
-    # Performance metrics (from MetricSuite or similar)
     overall_score: float
-    memory_dependent_score: float
-    memory_independent_score: float
-
-    # Timing metrics
+    memory_dependent_score: float | None
+    memory_independent_score: float | None
     start_time: datetime
     end_time: datetime
     total_ticks: int
-
-    # Memory usage metrics (from MemoryEnforcer)
     memory_retrievals: int = 0
     memory_promotions: int = 0
     reflection_count: int = 0
-    avg_memory_tokens: float = 0.0  # Average tokens in active memory
+    avg_memory_tokens: float | None = None
+    cognitive_metrics: dict[str, float] = field(default_factory=dict)
+    memory_efficiency: float | None = None
+    consolidation_quality: float | None = None
+    trial_seed: int = 0
 
-    # Additional metrics (example)
-    cognitive_metrics: Dict[str, float] = field(
-        default_factory=lambda: {
-            "attention_span": 0.0,
-            "decision_quality": 0.0,
-            "strategic_coherence": 0.0,
-        }
-    )  # Define default
-    memory_efficiency: float = 0.0
-    consolidation_quality: float = 0.0  # e.g., how effectively memories are condensed
-
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 @dataclass
 class ExperimentResults:
-    """Aggregated results from a memory experiment."""
-
     experiment_id: str
     config: ExperimentConfig
-
-    # Statistical results
-    statistical_significance: Dict[str, float]  # p-values for each comparison
-    effect_sizes: Dict[str, float]  # Effect sizes for each comparison
-    confidence_intervals: Dict[str, Tuple[float, float]]
-
-    # Performance comparisons
-    memory_impact_score: float  # How much memory helps vs baseline
-    reasoning_vs_recall: str  # "reasoning_dominant", "memory_dominant", "balanced"
+    statistical_significance: dict[str, float]
+    effect_sizes: dict[str, float]
+    confidence_intervals: dict[str, tuple[float, float]]
+    memory_impact_score: float
+    reasoning_vs_recall: str
     optimal_memory_mode: str
+    individual_runs: list[ExperimentRun]
+    summary_stats: dict[str, Any]
+    conclusions: dict[str, Any]
 
-    # Individual run results
-    individual_runs: List[ExperimentRun]
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
-    # Summary statistics
-    summary_stats: Dict[str, Any]
 
-    # Research conclusions
-    conclusions: Dict[str, Any]
+def _json_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(
+        f"Cannot serialize {type(value).__name__}, return JSON-compatible data"
+    )
 
-    def to_dict(self) -> Dict[str, Any]:
-        result_dict = asdict(self)
-        # Convert internal dataclass objects to dicts for serialization
-        result_dict["config"] = asdict(self.config)
-        result_dict["config"]["memory_configs"] = [
-            asdict(mc) for mc in self.config.memory_configs
-        ]
-        result_dict["config"]["baseline_config"] = asdict(self.config.baseline_config)
-        result_dict["individual_runs"] = [run.to_dict() for run in self.individual_runs]
 
-        # Ensure statistical results are JSON serializable
-        if "confidence_intervals" in result_dict:
-            result_dict["confidence_intervals"] = {
-                k: list(v) for k, v in result_dict["confidence_intervals"].items()
-            }
+def _write(path: Path, values: Any) -> None:
+    path.write_text(
+        json.dumps(values, indent=2, default=_json_value, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
 
-        return result_dict
+
+def _score(scores: Scores, name: str) -> float | None:
+    value = scores.get(name)
+    if value is None and name != "overall_score":
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, Real)
+        or not math.isfinite(value)
+    ):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    return float(value)
+
+
+def _conditions(config: ExperimentConfig) -> dict[str, MemoryConfig]:
+    """Give each variant a separate name, reserving its mode name for the baseline."""
+    baseline = config.baseline_config.memory_mode.value
+    variants: dict[str, MemoryConfig] = {}
+    for memory in config.memory_configs:
+        mode = memory.memory_mode.value
+        name = mode
+        suffix = 2
+        while name in variants or name == baseline:
+            name = f"{mode}_{suffix}"
+            suffix += 1
+        variants[name] = memory
+    variants[baseline] = config.baseline_config
+    return variants
 
 
 class ExperimentRunner:
-    """
-    A/B testing framework for memory experiments.
-
-    Enables systematic comparison of different memory configurations
-    and their impact on agent performance with statistical validation.
-    """
+    """Run all planned pairs or fail without publishing a partial comparison."""
 
     def __init__(
         self,
         event_bus: EventBus,
-        agent_factory: Callable[[str, MemoryConfig], BaseAgent],  # Explicit type hint
-        metrics_calculator: Callable[
-            [Dict[str, Any], MemoryEnforcer], Dict[str, Any]
-        ],  # Explicit type hint
+        agent_factory: Callable[[str, MemoryConfig], TrialAgent],
+        metrics_calculator: Scorer,
     ):
         self.event_bus = event_bus
-        self.statistical_analyzer = StatisticalAnalyzer()
         self.agent_factory = agent_factory
         self.metrics_calculator = metrics_calculator
-
-        # Experiment tracking
-        self.current_experiment: Optional[ExperimentConfig] = None
-        self.active_runs: Dict[str, ExperimentRun] = {}
-        self.completed_experiments: List[ExperimentResults] = []
-
-        logger.info("ExperimentRunner initialized")
-
-    async def run_experiment(self, config: ExperimentConfig) -> ExperimentResults:
-        """
-        Run a complete memory experiment with statistical validation.
-
-        Args:
-            config: Experiment configuration
-
-        Returns:
-            Comprehensive experiment results with statistical analysis
-        """
-        if not self.agent_factory:
-            raise ValueError("Agent factory not set during initialization.")
-        if not self.metrics_calculator:
-            raise ValueError("Metrics calculator not set during initialization.")
-
-        logger.info(f"Starting memory experiment: {config.experiment_id}")
-        self.current_experiment = config
-
-        # Set random seed for reproducibility
-        if config.randomization_seed:
-            random.seed(config.randomization_seed)
-
-        # Create output directory
-        output_dir = Path(config.output_directory) / config.experiment_id
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        # Initialize results tracking
-        all_runs: List[ExperimentRun] = []
-
-        try:
-            # Prepare all tasks for parallel execution
-            tasks = []
-            for memory_config in config.memory_configs:
-                for trial in range(config.sample_size_per_condition):
-                    run_id = f"{config.experiment_id}_{memory_config.memory_mode.value}_{trial:03d}"
-                    tasks.append(
-                        self._run_single_trial(
-                            run_id, config, memory_config, output_dir
-                        )
-                    )
-
-            # Also add baseline configuration tasks
-            for trial in range(config.sample_size_per_condition):
-                run_id = f"{config.experiment_id}_{config.baseline_config.memory_mode.value}_baseline_{trial:03d}"
-                tasks.append(
-                    self._run_single_trial(
-                        run_id, config, config.baseline_config, output_dir
-                    )
-                )
-
-            # Run tasks in parallel, limiting concurrency
-            # For simplicity, running all at once here. For true parallel, use asyncio.Semaphore
-            results_from_tasks = await asyncio.gather(*tasks, return_exceptions=True)
-
-            for res in results_from_tasks:
-                if isinstance(res, Exception):
-                    logger.error(f"A trial failed: {res}")
-                else:
-                    all_runs.append(res)
-
-            # Perform statistical analysis only on successful runs
-            statistical_results = await self._analyze_results(config, all_runs)
-
-            # Create comprehensive results
-            experiment_results = ExperimentResults(
-                experiment_id=config.experiment_id,
-                config=config,
-                individual_runs=all_runs,
-                **statistical_results,
-            )
-
-            # Save results
-            await self._save_experiment_results(experiment_results, output_dir)
-
-            self.completed_experiments.append(experiment_results)
-
-            logger.info(f"Memory experiment completed: {config.experiment_id}")
-
-            return experiment_results
-
-        except Exception as e:
-            logger.error(f"Experiment failed: {e}")
-            raise
-        finally:
-            self.current_experiment = None
-
-    async def _run_single_trial(
-        self,
-        run_id: str,
-        experiment_config: ExperimentConfig,
-        memory_config: MemoryConfig,
-        output_dir: Path,
-    ) -> ExperimentRun:
-        """Run a single experimental trial."""
-
-        start_time = datetime.now()
-
-        # Create agent with memory configuration
-        agent_id = f"memory_test_agent_{run_id}"
-
-        # Agent factory is guaranteed to be set due to initial check in run_experiment
-        agent: BaseAgent = self.agent_factory(
-            agent_id, memory_config
-        )  # Explicit type hint
-
-        # Initialize memory enforcer
-        memory_enforcer = MemoryEnforcer(memory_config, agent_id, self.event_bus)
-
-        # Run simulation
-        simulation_results = await self._run_simulation_loop(
-            agent, memory_enforcer, experiment_config
-        )
-
-        end_time = datetime.now()
-
-        # Calculate metrics using the injected metrics_calculator
-        performance_metrics = await self.metrics_calculator(
-            simulation_results, memory_enforcer
-        )
-
-        # Create run result
-        run_result = ExperimentRun(
-            run_id=run_id,
-            experiment_id=experiment_config.experiment_id,
-            memory_config_name=memory_config.memory_mode.value,
-            agent_id=agent_id,
-            start_time=start_time,
-            end_time=end_time,
-            total_ticks=simulation_results.get("total_ticks", 0),
-            overall_score=performance_metrics.get("overall_score", 0.0),
-            memory_dependent_score=performance_metrics.get(
-                "memory_dependent_score", 0.0
-            ),
-            memory_independent_score=performance_metrics.get(
-                "memory_independent_score", 0.0
-            ),
-            memory_retrievals=performance_metrics.get("memory_retrievals", 0),
-            memory_promotions=performance_metrics.get("memory_promotions", 0),
-            reflection_count=performance_metrics.get("reflection_count", 0),
-            avg_memory_tokens=performance_metrics.get("avg_memory_tokens", 0.0),
-            cognitive_metrics=performance_metrics.get("cognitive_metrics", {}),
-            memory_efficiency=performance_metrics.get("memory_efficiency", 0.0),
-            consolidation_quality=performance_metrics.get("consolidation_quality", 0.0),
-        )
-
-        # Save detailed logs if requested
-        if experiment_config.save_detailed_logs:
-            await self._save_run_details(run_result, simulation_results, output_dir)
-
-        logger.info(
-            f"Completed trial {run_id} for {memory_config.memory_mode.value}. Score: {run_result.overall_score:.2f}"
-        )
-        return run_result
-
-    async def _run_simulation_loop(
-        self,
-        agent: BaseAgent,  # Explicit type hint
-        memory_enforcer: MemoryEnforcer,
-        config: ExperimentConfig,
-    ) -> Dict[str, Any]:
-        """
-        Run the actual simulation loop for the trial, integrating agent decisions
-        and memory interactions.
-        """
-
-        simulation_events_log: List[Dict[str, Any]] = []
-        simulation_start_time = datetime.now()
-
-        # Initialize simulation specific parameters - this is a simplified loop
-        current_tick = 0
-
-        while current_tick < config.max_simulation_ticks:
-            current_tick += 1
-            memory_enforcer.update_tick(current_tick)
-
-            # Simulate agent observation and decision
-            # (In a real scenario, this would involve a complex environment interaction)
-            observation = {"tick": current_tick, "market_conditions": "simulated_data"}
-
-            # Agent makes a decision, potentially interacting with memory
-            # For this example, assuming agent interacts with memory_enforcer internally if configured
-            agent_action = await agent.decide_action(
-                observation, memory_enforcer
-            )  # Agent decides based on observation and memory
-
-            # Simulate processing of agent action and generating events
-            # (e.g., market event, product price update event)
-            simulated_event_data = {
-                "event_type": "TickEvent",
-                "tick_number": current_tick,
-                "agent_action": (
-                    agent_action.to_dict()
-                    if hasattr(agent_action, "to_dict")
-                    else str(agent_action)
-                ),
-                "timestamp": datetime.now().isoformat(),
-            }
-            simulation_events_log.append(simulated_event_data)
-
-            # Simulate publishing the event to the event bus and memory enforcer
-            # In a real system, the simulation core would publish events
-            await memory_enforcer.store_event(
-                BaseAgent.create_event_from_action(
-                    agent_action, current_tick, datetime.now()
-                ),  # Adapt as per actual event creation
-                domain="agent_actions",
-            )  # Store agent's action in memory for reflection
-
-            # Check for reflection trigger
-            if await memory_enforcer.should_reflect(datetime.now()):
-                await memory_enforcer.perform_reflection()  # Simulate reflection
-
-            await asyncio.sleep(0.001)  # Simulate time passing
-
-        simulation_end_time = datetime.now()
-
-        results = {
-            "total_ticks": current_tick,
-            "simulation_duration_seconds": (
-                simulation_end_time - simulation_start_time
-            ).total_seconds(),
-            "events_logged_count": len(simulation_events_log),
-            "simulation_log": simulation_events_log,  # Keep a log for debugging/analysis
-        }
-
-        return results
-
-    async def _calculate_performance_metrics(
-        self, simulation_results: Dict[str, Any], memory_enforcer: MemoryEnforcer
-    ) -> Dict[str, Any]:
-        """
-        Calculate performance metrics for the trial using MetricSuite.
-        """
-        # Ensure the metrics_calculator is set (guaranteed by check in run_experiment)
-
-        # Retrieve final memory statistics from the enforcer
-        memory_stats = await memory_enforcer.get_memory_statistics()
-
-        # Combine simulation results and memory stats for metrics calculator
-        combined_data = {
-            # Simulation results
-            "total_ticks": simulation_results.get("total_ticks", 0),
-            "simulation_duration_seconds": simulation_results.get(
-                "simulation_duration_seconds", 0.0
-            ),
-            "events_logged_count": simulation_results.get("events_logged_count", 0),
-            # Memory statistics
-            "total_retrievals": memory_stats.get("memory_usage", {}).get(
-                "total_retrievals", 0
-            ),
-            "total_promotions": memory_stats.get("reflection", {}).get(
-                "total_promotions", 0
-            ),
-            "total_reflections": memory_stats.get("reflection", {}).get(
-                "total_reflections", 0
-            ),
-            "avg_memory_tokens": memory_stats.get("memory_usage", {}).get(
-                "current_memory_tokens", 0.0
-            ),
-            "memory_efficiency": memory_stats.get("memory_usage", {}).get(
-                "memory_efficiency", 0.0
-            ),  # Assuming this is calculated now
-            "consolidation_quality": memory_stats.get("reflection", {}).get(
-                "consolidation_quality", 0.0
-            ),  # Assuming this is calculated now
-            # Other relevant data from simulation_results as needed by the actual MetricSuite
-            # For demonstration, we use a mock MetricSuite that would consume these.
-        }
-
-        # The actual MetricSuite would process `combined_data`
-        # For now, this is a placeholder if MetricSuite isn't fully integrated yet
-        try:
-            calculated_metrics = await self.metrics_calculator(
-                combined_data, memory_enforcer
-            )
-            return calculated_metrics
-        except Exception as e:
-            logger.error(
-                f"Error calculating metrics with MetricSuite: {e}. Falling back to default metrics."
-            )
-            # Fallback to a basic set of metrics to ensure ExperimentRun can be populated
-            return {
-                "overall_score": random.uniform(50, 90),
-                "memory_dependent_score": random.uniform(40, 80),
-                "memory_independent_score": random.uniform(60, 95),
-                "memory_retrievals": combined_data.get("total_retrievals", 0),
-                "memory_promotions": combined_data.get("total_promotions", 0),
-                "reflection_count": combined_data.get("total_reflections", 0),
-                "avg_memory_tokens": combined_data.get("avg_memory_tokens", 0.0),
-                "cognitive_metrics": {
-                    "attention_span": random.uniform(0.7, 1.0),
-                    "decision_quality": random.uniform(0.6, 0.9),
-                    "strategic_coherence": random.uniform(0.5, 0.95),
-                },
-                "memory_efficiency": combined_data.get("memory_efficiency", 0.0),
-                "consolidation_quality": combined_data.get(
-                    "consolidation_quality", 0.0
-                ),
-            }
-
-    async def _analyze_results(
-        self, config: ExperimentConfig, all_runs: List[ExperimentRun]
-    ) -> Dict[str, Any]:
-        """Perform statistical analysis on experiment results."""
-
-        # Group runs by memory configuration
-        config_groups = {}
-        for run in all_runs:
-            config_name = run.memory_config_name
-            if config_name not in config_groups:
-                config_groups[config_name] = []
-            config_groups[config_name].append(run)
-
-        baseline_name = config.baseline_config.memory_mode.value
-        baseline_runs = config_groups.get(baseline_name, [])
-
-        # Perform statistical comparisons
-        statistical_significance = {}
-        effect_sizes = {}
-        confidence_intervals = {}
-
-        for config_name, runs in config_groups.items():
-            if config_name == baseline_name:
-                continue
-
-            # Compare against baseline
-            comparison_key = f"{config_name}_vs_{baseline_name}"
-
-            baseline_scores = [run.overall_score for run in baseline_runs]
-            config_scores = [run.overall_score for run in runs]
-
-            if baseline_scores and config_scores:
-                # Ensure enough samples for t-test, otherwise skip or log warning
-                if len(baseline_scores) > 1 and len(config_scores) > 1:
-                    p_value = self.statistical_analyzer.ttest_independent(
-                        baseline_scores, config_scores
-                    )
-                    effect_size = self.statistical_analyzer.cohens_d(
-                        baseline_scores, config_scores
-                    )
-                    ci = self.statistical_analyzer.confidence_interval(
-                        config_scores, config.confidence_level
-                    )
-
-                    statistical_significance[comparison_key] = p_value
-                    effect_sizes[comparison_key] = effect_size
-                    confidence_intervals[comparison_key] = ci
-                else:
-                    logger.warning(
-                        f"Insufficient samples for statistical comparison for {comparison_key}"
-                    )
-
-        # Determine memory impact and optimal configuration
-        memory_impact_score = self._calculate_memory_impact(
-            config_groups, baseline_name
-        )
-        reasoning_vs_recall = self._analyze_reasoning_vs_recall(config_groups)
-        optimal_memory_mode = self._find_optimal_memory_mode(config_groups)
-
-        # Generate summary statistics
-        summary_stats = self._calculate_summary_statistics(config_groups)
-
-        # Research conclusions
-        conclusions = self._generate_conclusions(
-            statistical_significance, effect_sizes, memory_impact_score
-        )
-
-        return {
-            "statistical_significance": statistical_significance,
-            "effect_sizes": effect_sizes,
-            "confidence_intervals": confidence_intervals,
-            "memory_impact_score": memory_impact_score,
-            "reasoning_vs_recall": reasoning_vs_recall,
-            "optimal_memory_mode": optimal_memory_mode,
-            "summary_stats": summary_stats,
-            "conclusions": conclusions,
-        }
-
-    def _calculate_memory_impact(
-        self, config_groups: Dict[str, List[ExperimentRun]], baseline_name: str
-    ) -> float:
-        """Calculate overall impact of memory on performance."""
-        baseline_runs = config_groups.get(baseline_name, [])
-        if not baseline_runs:
-            return 0.0
-
-        baseline_avg = statistics.mean([run.overall_score for run in baseline_runs])
-
-        memory_improvements = []
-        for config_name, runs in config_groups.items():
-            if config_name == baseline_name or not runs:
-                continue
-
-            config_avg = statistics.mean([run.overall_score for run in runs])
-            improvement = (config_avg - baseline_avg) / baseline_avg
-            memory_improvements.append(improvement)
-
-        return statistics.mean(memory_improvements) if memory_improvements else 0.0
-
-    def _analyze_reasoning_vs_recall(
-        self, config_groups: Dict[str, List[ExperimentRun]]
-    ) -> str:
-        """Analyze whether reasoning or memory recall is more important."""
-
-        reasoning_scores = []
-        recall_scores = []
-
-        for runs in config_groups.values():
-            for run in runs:
-                reasoning_scores.append(run.memory_independent_score)
-                recall_scores.append(run.memory_dependent_score)
-
-        if not reasoning_scores and not recall_scores:  # Handle case of no data
-            return "insufficient_data"
-
-        avg_reasoning = statistics.mean(reasoning_scores) if reasoning_scores else 0.0
-        avg_recall = statistics.mean(recall_scores) if recall_scores else 0.0
-
-        difference = abs(avg_reasoning - avg_recall)
-
-        if difference < 5:  # Within 5 points, considered balanced
-            return "balanced"
-        elif avg_reasoning > avg_recall:
-            return "reasoning_dominant"
-        else:
-            return "memory_dominant"
-
-    def _find_optimal_memory_mode(
-        self, config_groups: Dict[str, List[ExperimentRun]]
-    ) -> str:
-        """Find the memory configuration with best performance."""
-
-        config_averages = {}
-        for config_name, runs in config_groups.items():
-            if runs:
-                avg_score = statistics.mean([run.overall_score for run in runs])
-                config_averages[config_name] = avg_score
-
-        if not config_averages:
-            return "unknown"
-
-        return max(config_averages, key=config_averages.get)
-
-    def _calculate_summary_statistics(
-        self, config_groups: Dict[str, List[ExperimentRun]]
-    ) -> Dict[str, Any]:
-        """Calculate summary statistics across all configurations."""
-
-        all_runs = [run for runs in config_groups.values() for run in runs]
-
-        if not all_runs:
-            return {}
-
-        overall_scores = [run.overall_score for run in all_runs]
-
-        return {
-            "total_runs": len(all_runs),
-            "configurations_tested": len(config_groups),
-            "avg_overall_score": (
-                statistics.mean(overall_scores) if overall_scores else 0.0
-            ),
-            "std_dev_overall_score": (
-                statistics.stdev(overall_scores) if len(overall_scores) > 1 else 0.0
-            ),
-            "min_overall_score": min(overall_scores) if overall_scores else 0.0,
-            "max_overall_score": max(overall_scores) if overall_scores else 0.0,
-            "avg_memory_retrievals": (
-                statistics.mean([run.memory_retrievals for run in all_runs])
-                if all_runs
-                else 0.0
-            ),
-            "avg_reflection_count": (
-                statistics.mean([run.reflection_count for run in all_runs])
-                if all_runs
-                else 0.0
-            ),
-            "score_variance": (
-                self.statistical_analyzer.variance(overall_scores)
-                if overall_scores
-                else 0.0
-            ),
-        }
-
-    def _generate_conclusions(
-        self,
-        statistical_significance: Dict[str, float],
-        effect_sizes: Dict[str, float],
-        memory_impact_score: float,
-    ) -> Dict[str, Any]:
-        """Generate research conclusions from the experiment."""
-
-        significant_results = [
-            comparison
-            for comparison, p_value in statistical_significance.items()
-            if p_value < 0.05
-        ]
-
-        large_effects = [
-            comparison
-            for comparison, effect_size in effect_sizes.items()
-            if abs(effect_size) > 0.5
-        ]
-
-        conclusions = {
-            "memory_matters": abs(memory_impact_score) > 0.05,
-            "significant_differences": len(significant_results) > 0,
-            "large_effect_sizes": len(large_effects) > 0,
-            "memory_impact_magnitude": abs(memory_impact_score),
-            "statistical_power": (
-                "adequate" if len(significant_results) > 0 else "insufficient"
-            ),  # Placeholder, full power analysis is complex
-            "key_findings": [],
-        }
-
-        # Generate key findings
-        if conclusions["memory_matters"]:
-            if memory_impact_score > 0:
-                conclusions["key_findings"].append(
-                    "Memory systems improve agent performance with a positive impact."
-                )
-            else:
-                conclusions["key_findings"].append(
-                    "Memory systems may negatively impact agent performance in certain configurations."
-                )
-        else:
-            conclusions["key_findings"].append(
-                "Memory has minimal statistically significant impact on performance (supporting VendingBench findings)."
-            )
-
-        if significant_results:
-            conclusions["key_findings"].append(
-                f"Statistically significant differences observed in {len(significant_results)} comparisons."
-            )
-        if large_effects:
-            conclusions["key_findings"].append(
-                f"Substantial effect sizes found in {len(large_effects)} comparisons, indicating practical significance."
-            )
-
-        return conclusions
-
-    async def _save_experiment_results(
-        self, results: ExperimentResults, output_dir: Path
-    ):
-        """Save comprehensive experiment results."""
-
-        # Save main results as JSON
-        results_file = output_dir / "experiment_results.json"
-        with open(results_file, "w") as f:
-            json.dump(
-                results.to_dict(), f, indent=2, default=str
-            )  # default=str to handle datetime serialization
-
-        # Save summary report
-        await self._generate_summary_report(results, output_dir)
-
-        logger.info(f"Experiment results saved to {output_dir}")
-
-    async def _save_run_details(
-        self,
-        run_result: ExperimentRun,
-        simulation_results: Dict[str, Any],
-        output_dir: Path,
-    ):
-        """Save detailed information for a single run."""
-
-        run_dir = output_dir / "detailed_runs" / run_result.run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
-
-        # Save run metadata
-        run_file = run_dir / "run_results.json"
-        with open(run_file, "w") as f:
-            json.dump(run_result.to_dict(), f, indent=2, default=str)
-
-        # Save simulation details
-        sim_file = run_dir / "simulation_details.json"
-        with open(sim_file, "w") as f:
-            json.dump(simulation_results, f, indent=2, default=str)
-
-    async def _generate_summary_report(
-        self, results: ExperimentResults, output_dir: Path
-    ):
-        """Generate a human-readable summary report."""
-
-        report_file = output_dir / "summary_report.md"
-
-        with open(report_file, "w") as f:
-            f.write(f"# Memory Experiment Report: {results.experiment_id}\n\n")
-            f.write(f"**Experiment Name:** {results.config.name}\n")
-            f.write(f"**Description:** {results.config.description}\n")
-            f.write(f"**Date:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
-
-            f.write("## Summary\n\n")
-            f.write(f"- **Total Runs:** {results.summary_stats.get('total_runs', 0)}\n")
-            f.write(
-                f"- **Configurations Tested:** {results.summary_stats.get('configurations_tested', 0)}\n"
-            )
-            f.write(f"- **Memory Impact Score:** {results.memory_impact_score:.3f}\n")
-            f.write(f"- **Reasoning vs Recall:** {results.reasoning_vs_recall}\n")
-            f.write(f"- **Optimal Memory Mode:** {results.optimal_memory_mode}\n\n")
-
-            f.write("## Statistical Results\n\n")
-            for comparison, p_value in results.statistical_significance.items():
-                effect_size = results.effect_sizes.get(comparison, 0.0)
-                significance = "✓" if p_value < 0.05 else "✗"
-                f.write(
-                    f"- **{comparison}:** p={p_value:.4f}, d={effect_size:.3f} {significance}\n"
-                )
-
-            f.write("\n## Key Findings\n\n")
-            for finding in results.conclusions.get("key_findings", []):
-                f.write(f"- {finding}\n")
-
-            f.write("\n## Research Implications\n\n")
-            if results.conclusions.get("memory_matters"):
-                f.write(
-                    "This experiment provides evidence that memory systems significantly impact agent performance in FBA-Bench scenarios.\n"
-                )
-            else:
-                f.write(
-                    "This experiment supports VendingBench's finding that memory may not be the primary bottleneck for agent performance.\n"
-                )
-
-    def get_experiment_status(self) -> Dict[str, Any]:
-        """Get current experiment status."""
+        self.current_experiment: ExperimentConfig | None = None
+        self.active_runs: set[str] = set()
+        self.completed_experiments: list[ExperimentResults] = []
+
+    def get_experiment_status(self) -> dict[str, Any]:
         return {
             "current_experiment": (
                 self.current_experiment.experiment_id
@@ -810,3 +256,300 @@ class ExperimentRunner:
                 else None
             ),
         }
+
+    async def run_experiment(self, config: ExperimentConfig) -> ExperimentResults:
+        if self.current_experiment is not None:
+            raise RuntimeError("Use a separate runner for concurrent experiments")
+        config = deepcopy(config)
+        config.validate()
+        destination = Path(config.output_directory) / config.experiment_id
+        if destination.exists():
+            raise FileExistsError(
+                f"{destination} already exists. Choose a new experiment_id."
+            )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        self.current_experiment = config
+        try:
+            # Same filesystem for the final rename. Failed or cancelled trials leave no report.
+            with TemporaryDirectory(dir=destination.parent, prefix=".trials-") as tmp:
+                staging = Path(tmp)
+                runs = await self._run_trials(config, staging)
+                results = _compare(config, runs)
+                _write(staging / "experiment_results.json", results.to_dict())
+                (staging / "summary_report.md").write_text(
+                    _report(results), encoding="utf-8"
+                )
+                staging.rename(destination)
+            self.completed_experiments.append(results)
+            return results
+        finally:
+            self.current_experiment = None
+
+    async def _run_trials(
+        self, config: ExperimentConfig, staging: Path
+    ) -> list[ExperimentRun]:
+        plan = [
+            (name, memory, i)
+            for name, memory in _conditions(config).items()
+            for i in range(config.sample_size_per_condition)
+        ]
+        pending = iter(enumerate(plan))
+        results: dict[int, ExperimentRun] = {}
+
+        async def worker() -> None:
+            for position, (name, memory, i) in pending:
+                run_id = f"{config.experiment_id}_{name}_{i:03d}"
+                self.active_runs.add(run_id)
+                try:
+                    results[position] = await self._trial(
+                        config,
+                        deepcopy(memory),
+                        run_id,
+                        name,
+                        (config.randomization_seed or 0) + i,
+                        staging,
+                    )
+                except Exception as exc:
+                    raise RuntimeError(f"Trial {run_id} failed: {exc}") from exc
+                finally:
+                    self.active_runs.remove(run_id)
+
+        workers = [
+            asyncio.create_task(worker())
+            for _ in range(min(len(plan), config.parallel_runs))
+        ]
+        try:
+            await asyncio.gather(*workers)
+        finally:
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+        return [results[i] for i in range(len(plan))]
+
+    async def _trial(
+        self,
+        config: ExperimentConfig,
+        memory: MemoryConfig,
+        run_id: str,
+        name: str,
+        seed: int,
+        staging: Path,
+    ) -> ExperimentRun:
+        started = datetime.now(timezone.utc)
+        agent_id = f"memory_test_agent_{run_id}"
+        memory.randomization_seed = seed
+        agent = self.agent_factory(agent_id, memory)
+        enforcer = MemoryEnforcer(memory, agent_id, self.event_bus)
+        manager = enforcer.memory_manager
+        record = await self._simulate(config, agent, enforcer, seed)
+        pending = self.metrics_calculator(record, enforcer)
+        scores = await pending if inspect.isawaitable(pending) else pending
+        if not isinstance(scores, Mapping):
+            raise ValueError("Scorer must return a mapping containing overall_score")
+        overall = _score(scores, "overall_score")
+        if overall is None:
+            raise ValueError("overall_score is required")
+        run = ExperimentRun(
+            run_id=run_id,
+            experiment_id=config.experiment_id,
+            memory_config_name=name,
+            agent_id=agent_id,
+            trial_seed=seed,
+            start_time=started,
+            end_time=datetime.now(timezone.utc),
+            total_ticks=config.max_simulation_ticks,
+            overall_score=overall,
+            memory_dependent_score=_score(scores, "memory_dependent_score"),
+            memory_independent_score=_score(scores, "memory_independent_score"),
+            memory_retrievals=sum(manager.retrieval_stats.values()),
+            memory_promotions=manager.consolidation_stats.get("total_promotions", 0),
+            reflection_count=(
+                enforcer.reflection_module.total_reflections
+                if enforcer.reflection_module
+                else 0
+            ),
+            avg_memory_tokens=_score(scores, "avg_memory_tokens"),
+            memory_efficiency=_score(scores, "memory_efficiency"),
+            consolidation_quality=_score(scores, "consolidation_quality"),
+            cognitive_metrics=dict(scores.get("cognitive_metrics", {})),
+        )
+        if config.save_detailed_logs or config.save_memory_traces:
+            directory = staging / "detailed_runs" / run_id
+            directory.mkdir(parents=True)
+            _write(directory / "run_results.json", run.to_dict())
+            if config.save_detailed_logs:
+                _write(
+                    directory / "simulation_details.json",
+                    {k: v for k, v in record.items() if k != "memory_trace"},
+                )
+            if config.save_memory_traces:
+                _write(directory / "memory_trace.json", record["memory_trace"])
+        return run
+
+    async def _simulate(
+        self,
+        config: ExperimentConfig,
+        agent: TrialAgent,
+        enforcer: MemoryEnforcer,
+        seed: int,
+    ) -> dict[str, Any]:
+        start = perf_counter()
+        events = []
+        traces = []
+        manager = enforcer.memory_manager
+        manager.last_reflection_time = START
+        for tick in range(1, config.max_simulation_ticks + 1):
+            instant = START + timedelta(hours=tick)
+            enforcer.update_tick(tick, instant)
+            observation = {
+                "tick": tick,
+                "trial_seed": seed,
+                "scenario_config": config.scenario_config,
+                "market_conditions": "simulated_data",
+            }
+            action = await agent.decide_action(observation, enforcer)
+            payload = action.to_dict() if hasattr(action, "to_dict") else action
+            # Snapshot the action before a mutable agent can reuse it on another tick.
+            action_copy = json.loads(
+                json.dumps(payload, default=_json_value, allow_nan=False)
+            )
+            event = ActionEvent(
+                f"{enforcer.agent_id}-{tick}", instant, tick, action_copy
+            )
+            events.append(event.to_summary_dict())
+            if not await enforcer.store_event_in_memory(event, domain="agent_actions"):
+                raise RuntimeError(f"Memory store rejected tick {tick}")
+            await enforcer.check_reflection_trigger(instant, strict=True)
+            if config.save_memory_traces:
+                traces.append({"tick": tick, **(await manager.get_memory_summary())})
+            await asyncio.sleep(0)
+
+        record: dict[str, Any] = {
+            "trial_seed": seed,
+            "total_ticks": len(events),
+            "simulation_duration_seconds": perf_counter() - start,
+            "events_logged_count": len(events),
+            "simulation_log": events,
+        }
+        if config.save_memory_traces:
+            record["memory_trace"] = traces
+        return record
+
+
+def _compare(config: ExperimentConfig, runs: list[ExperimentRun]) -> ExperimentResults:
+    """Use matched, signed score differences. Skip undefined estimates."""
+    baseline = config.baseline_config.memory_mode.value
+    groups: dict[str, dict[int, float]] = {name: {} for name in _conditions(config)}
+    for run in runs:
+        groups[run.memory_config_name][run.trial_seed] = run.overall_score
+    control = groups[baseline]
+    if len(control) != config.sample_size_per_condition or any(
+        g.keys() != control.keys() for g in groups.values()
+    ):
+        raise ValueError("Cannot compare incomplete seed pairs")
+    means = {name: statistics.mean(g.values()) for name, g in groups.items()}
+    winners = [name for name, value in means.items() if value == max(means.values())]
+    probabilities: dict[str, float] = {}
+    effects: dict[str, float] = {}
+    intervals: dict[str, tuple[float, float]] = {}
+    comparisons: dict[str, dict[str, Any]] = {}
+    for name, values in groups.items():
+        if name == baseline:
+            continue
+        key = f"{name}_vs_{baseline}"
+        deltas = [values[seed] - control[seed] for seed in control]
+        delta = statistics.mean(deltas)
+        comparisons[key] = {
+            "condition": name,
+            "seeds": list(control),
+            "deltas": deltas,
+            "mean_delta": delta,
+            "relative_change": (
+                delta / means[baseline] if means[baseline] != 0 else None
+            ),
+            "wins": sum(d > 0 for d in deltas),
+            "ties": deltas.count(0),
+        }
+        n = len(deltas)
+        if (
+            not config.paired_inference
+            or n < 2
+            or (sd := statistics.stdev(deltas)) == 0
+        ):
+            continue
+        se = sd / math.sqrt(n)
+        margin = float(t.isf((1 - config.confidence_level) / 2, n - 1)) * se
+        probabilities[key] = float(2 * t.sf(abs(delta) / se, n - 1))
+        effects[key] = delta / sd
+        intervals[key] = (delta - margin, delta + margin)
+
+    scores = [run.overall_score for run in runs]
+    summary = {
+        "total_runs": len(scores),
+        "configurations_tested": len(groups),
+        "avg_overall_score": statistics.mean(scores),
+        "std_dev_overall_score": statistics.stdev(scores),
+        "min_overall_score": min(scores),
+        "max_overall_score": max(scores),
+        "score_variance": statistics.variance(scores),
+        "avg_memory_retrievals": statistics.mean(run.memory_retrievals for run in runs),
+        "avg_reflection_count": statistics.mean(run.reflection_count for run in runs),
+        "means": means,
+        "baseline": baseline,
+        "comparisons": comparisons,
+    }
+    return ExperimentResults(
+        experiment_id=config.experiment_id,
+        config=config,
+        statistical_significance=probabilities,
+        effect_sizes=effects,
+        confidence_intervals=intervals,
+        memory_impact_score=statistics.mean(
+            c["mean_delta"] for c in comparisons.values()
+        ),
+        reasoning_vs_recall="not_identified",
+        optimal_memory_mode=winners[0] if len(winners) == 1 else "tie",
+        individual_runs=runs,
+        summary_stats=summary,
+        conclusions={
+            "highest_observed_mean": winners,
+            "measure": "Mean paired score difference from baseline, in original score units",
+            "inference": (
+                "Exploratory two-sided paired t tests and unadjusted intervals. Standardized effects use the sample SD of paired differences. Undefined estimates omitted."
+                if config.paired_inference
+                else "Descriptive comparison only. No statistical inference was requested."
+            ),
+            "scope": "Results describe the supplied scoring task. They cannot distinguish reasoning from recall.",
+        },
+    )
+
+
+def _report(results: ExperimentResults) -> str:
+    stats = results.summary_stats
+    baseline = stats["baseline"]
+    lines = [
+        f"# {results.config.name}",
+        "",
+        results.config.description,
+        "",
+        f"Each condition ran {results.config.sample_size_per_condition} trials with the same seeds. "
+        f"The baseline was `{baseline}` with mean score {stats['means'][baseline]:.6g}.",
+        "",
+        f"| Condition | Mean | Paired change | Wins | Ties | {results.config.confidence_level:.2%} interval |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for key, row in stats["comparisons"].items():
+        name = row["condition"]
+        bounds = results.confidence_intervals.get(key)
+        interval = (
+            f"{bounds[0]:.5g} to {bounds[1]:.5g}"
+            if bounds
+            else ("Undefined" if results.config.paired_inference else "Off")
+        )
+        lines.append(
+            f"| `{name}` | {stats['means'][name]:.6g} | {row['mean_delta']:+.6g} | {row['wins']} | {row['ties']} | {interval} |"
+        )
+    lines.extend(
+        ["", results.conclusions["inference"], "", results.conclusions["scope"], ""]
+    )
+    return "\n".join(lines)

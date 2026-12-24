@@ -6,18 +6,33 @@ enforcing memory limits and injecting memory context into agent prompts.
 """
 
 import logging
+from dataclasses import asdict, dataclass
+from functools import cached_property
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from constraints.token_counter import TokenCounter
-from fba_events.bus import EventBus  # Corrected import path
+from fba_events.base import BaseEvent
+from fba_events.bus import EventBus
 
-from .dual_memory_manager import DualMemoryManager
+from .dual_memory_manager import DualMemoryManager, utc
 from .memory_config import MemoryConfig
 from .reflection_module import ReflectionModule
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class MemoryReflectionCompleted(BaseEvent):
+    agent_id: str
+    memories_promoted: int
+    memories_discarded: int
+    algorithm_used: str
+    quality_metrics: Dict[str, Any]
+
+    def to_summary_dict(self) -> Dict[str, Any]:
+        return {**asdict(self), "timestamp": self.timestamp.isoformat()}
 
 
 class MemoryEnforcer:
@@ -46,12 +61,14 @@ class MemoryEnforcer:
         self.total_memory_retrievals = 0
         self.memory_injection_history: List[Dict[str, Any]] = []
 
-        # Token counter for memory content
-        self.token_counter = TokenCounter()
-
         logger.info(
             f"MemoryEnforcer initialized for agent {agent_id} with mode {config.memory_mode}"
         )
+
+    @cached_property
+    def token_counter(self) -> TokenCounter:
+        """Event-only studies never need a tokenizer or a vocabulary download."""
+        return TokenCounter()
 
     async def preprocess_memory_for_prompt(
         self, prompt: str, action_type: str
@@ -66,6 +83,7 @@ class MemoryEnforcer:
         Returns:
             Dict containing memory content and metadata for prompt injection
         """
+        self.memory_tokens_used = 0
         if (
             not self.config.enable_memory_injection
             or not self.config.is_memory_enabled()
@@ -98,18 +116,23 @@ class MemoryEnforcer:
         # Format memories for prompt injection
         memory_content = self._format_memories_for_prompt(retrieved_memories)
 
-        # Count tokens in memory content
-        memory_tokens = self.token_counter.count_tokens(memory_content)
+        # Count just the retrieved content, excluding any caller prompt template.
+        memory_tokens = int(self.token_counter.count_tokens(memory_content))
 
         # Check if memory content fits within budget
-        within_budget = memory_tokens <= self.config.memory_budget_tokens
+        budget = max(
+            0,
+            min(
+                self.config.memory_budget_tokens,
+                self.config.base_config.max_tokens_per_action,
+            ),
+        )
+        within_budget = memory_tokens <= budget
 
         if not within_budget:
             # Truncate memory content to fit budget
-            memory_content = self._truncate_memory_content(
-                memory_content, self.config.memory_budget_tokens
-            )
-            memory_tokens = self.token_counter.count_tokens(memory_content)
+            memory_content = self._truncate_memory_content(memory_content, budget)
+            memory_tokens = int(self.token_counter.count_tokens(memory_content))
             logger.warning(
                 f"Memory content truncated to fit budget: {memory_tokens} tokens"
             )
@@ -120,12 +143,12 @@ class MemoryEnforcer:
 
         # Record memory injection for analysis
         injection_record = {
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": self.memory_manager.now().isoformat(),
             "action_type": action_type,
             "query": memory_query,
             "retrieved_memories": len(retrieved_memories),
             "memory_tokens": memory_tokens,
-            "memory_domains": list(set(m.domain for m in retrieved_memories)),
+            "memory_domains": sorted({m.domain for m in retrieved_memories}),
             "within_budget": within_budget,
         }
         self.memory_injection_history.append(injection_record)
@@ -142,7 +165,7 @@ class MemoryEnforcer:
             "memory_content": memory_content,
             "memory_tokens": memory_tokens,
             "retrieved_memories": len(retrieved_memories),
-            "memory_domains": list(set(m.domain for m in retrieved_memories)),
+            "memory_domains": sorted({m.domain for m in retrieved_memories}),
             "within_budget": within_budget,
         }
 
@@ -183,13 +206,15 @@ MEMORY GUIDANCE: Consider the above memories when making your decision. Recent e
         return await self.memory_manager.store_event(event, domain)
 
     async def check_reflection_trigger(
-        self, current_time: Optional[datetime] = None
+        self, current_time: Optional[datetime] = None, *, strict: bool = False
     ) -> bool:
         """Check if reflection should be triggered and perform it if needed."""
         if not self.reflection_module:
             return False
 
-        current_time = current_time or datetime.now()
+        current_time = (
+            utc(current_time) if current_time is not None else self.memory_manager.now()
+        )
 
         if await self.memory_manager.should_reflect(current_time):
             logger.info(f"Triggering reflection for agent {self.agent_id}")
@@ -197,22 +222,23 @@ MEMORY GUIDANCE: Consider the above memories when making your decision. Recent e
             try:
                 result = await self.reflection_module.perform_reflection(current_time)
 
-                # Publish reflection event
+                if not result.memories_considered:
+                    return False
                 await self.event_bus.publish(
-                    "MemoryReflectionCompleted",
-                    {
-                        "agent_id": self.agent_id,
-                        "timestamp": current_time.isoformat(),
-                        "memories_promoted": result.memories_promoted,
-                        "memories_discarded": result.memories_discarded,
-                        "algorithm_used": result.algorithm_used,
-                        "quality_metrics": result.quality_metrics,
-                    },
+                    MemoryReflectionCompleted(
+                        event_id=f"{self.agent_id}-reflection-{current_time.isoformat()}",
+                        timestamp=current_time,
+                        agent_id=self.agent_id,
+                        memories_promoted=result.memories_promoted,
+                        memories_discarded=result.memories_discarded,
+                        algorithm_used=result.algorithm_used,
+                        quality_metrics=result.quality_metrics,
+                    )
                 )
-
                 return True
-
             except Exception as e:
+                if strict:
+                    raise
                 logger.error(f"Reflection failed for agent {self.agent_id}: {e}")
                 return False
 
@@ -272,7 +298,7 @@ MEMORY STATUS:
             return True, ""
 
         # Check if adding memory content would exceed effective token budget
-        effective_budget = self.config.get_effective_token_budget()
+        effective_budget = self.config.base_config.max_tokens_per_action
         total_tokens = estimated_tokens + self.memory_tokens_used
 
         if total_tokens > effective_budget:
@@ -316,7 +342,7 @@ MEMORY STATUS:
         }
 
         # Combine fixed business keywords with action-specific ones
-        business_keywords: Set[str] = {
+        business_keywords: set[str] = {
             "price",
             "pricing",
             "competitor",
@@ -340,11 +366,11 @@ MEMORY STATUS:
         ]
 
         if found_keywords:
-            # Construct a query from unique and relevant keywords
+            # InMemoryStore matches contiguous text. Prefer the earliest, longest phrase.
             unique_keywords = sorted(
-                list(set(found_keywords)), key=lambda x: prompt_lower.find(x)
+                found_keywords, key=lambda x: (prompt_lower.find(x), -len(x), x)
             )
-            return " ".join(unique_keywords)
+            return unique_keywords[0]
 
         # Fallback to action type and the main topic extracted from prompt
         # A more advanced solution would use an LLM to generate a concise query from the prompt
@@ -369,7 +395,9 @@ MEMORY STATUS:
 
         for i, memory in enumerate(memories, 1):
             # Format each memory with timestamp and content
-            age_hours = (datetime.now() - memory.timestamp).total_seconds() / 3600
+            age_hours = (
+                self.memory_manager.now() - utc(memory.timestamp)
+            ).total_seconds() / 3600
 
             if age_hours < 24:
                 time_desc = f"{age_hours:.1f} hours ago"
@@ -385,37 +413,16 @@ MEMORY STATUS:
 
     def _truncate_memory_content(self, memory_content: str, max_tokens: int) -> str:
         """Truncate memory content to fit within token budget using actual TokenCounter."""
-        current_tokens = self.token_counter.count_tokens(memory_content)
-        if current_tokens <= max_tokens:
-            return memory_content
-
-        # Iteratively truncate until within budget or minimum length
-        # This is a simple byte-oriented truncation; for more sophisticated, it'd need to be token-aware on sub-word level
-        # For now, approximate word-based truncation:
-
-        words = memory_content.split()
-
-        # Calculate approximate word count to target
-        target_words = int(len(words) * (max_tokens / current_tokens))
-
-        if target_words <= 0:  # Ensure at least one word if possible
-            return "[Memory content truncated]"
-
-        truncated_content = " ".join(words[:target_words])
-
-        # Re-check tokens after word-based truncation, might still be over due to tokenization quirks
-        # Small iterative reduction to get close to the target
-        while (
-            self.token_counter.count_tokens(truncated_content) > max_tokens
-            and len(words) > 1
-        ):
-            words.pop()  # Remove a word
-            truncated_content = " ".join(words)
-
-        if not truncated_content:  # If all content removed
-            return "[Memory content truncated]"
-
-        return truncated_content + "\n[Memory content truncated to fit token budget]"
+        if max_tokens <= 0:
+            return ""
+        lo, hi = 0, len(memory_content)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if int(self.token_counter.count_tokens(memory_content[:mid])) <= max_tokens:
+                lo = mid
+            else:
+                hi = mid - 1
+        return memory_content[:lo]
 
     async def get_memory_statistics(self) -> Dict[str, Any]:
         """Get comprehensive memory usage statistics."""
@@ -460,6 +467,6 @@ MEMORY STATUS:
 
         logger.info(f"Memory history cleared for agent {self.agent_id}")
 
-    def update_tick(self, tick: int):
+    def update_tick(self, tick: int, current_time: Optional[datetime] = None) -> None:
         """Update current tick for memory system."""
-        self.memory_manager.update_tick(tick)
+        self.memory_manager.update_tick(tick, current_time)

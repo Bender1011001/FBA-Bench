@@ -6,17 +6,27 @@ memory stores, supporting different memory modes and retrieval strategies.
 """
 
 import hashlib
+import json
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
-from fba_events import BaseEvent  # Corrected import path
+from fba_events.base import BaseEvent
 
 from .memory_config import DecayFunction, MemoryConfig, MemoryMode, MemoryStoreType
 
 logger = logging.getLogger(__name__)
+
+
+def utc(value: datetime) -> datetime:
+    """Legacy naive simulation timestamps already represent UTC."""
+    return (
+        value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None
+        else value.astimezone(timezone.utc)
+    )
 
 
 @dataclass
@@ -38,11 +48,10 @@ class MemoryEvent:
     def __post_init__(self):
         # Ensure event_id is unique and human-readable/debuggable
         if not self.event_id:
-            self.event_id = f"{self.agent_id}-{self.tick}-{self.event_type}-{self.timestamp.isoformat()}-{hash(self.content)}"
-        if len(self.event_id) > 255:  # Truncate or hash if too long for storage systems
-            self.event_id = hashlib.md5(
-                self.event_id.encode(), usedforsecurity=False
-            ).hexdigest()
+            key = f"{self.agent_id}-{self.tick}-{self.event_type}-{self.timestamp.isoformat()}-{self.content}"
+            self.event_id = hashlib.sha256(key.encode()).hexdigest()
+        elif len(self.event_id) > 255:
+            self.event_id = hashlib.sha256(self.event_id.encode()).hexdigest()
 
     # Memory-specific metadata
     importance_score: float = 0.0
@@ -66,16 +75,10 @@ class MemoryEvent:
     ) -> "MemoryEvent":
         """Create MemoryEvent from FBA-Bench BaseEvent."""
         # Generating a unique event_id here, but it can be overridden if provided during init
-        generated_id = f"{agent_id}-{current_tick}-{event.event_type}-{event.timestamp.isoformat()}"
-        if len(generated_id) > 255:
-            generated_id = hashlib.md5(
-                generated_id.encode(), usedforsecurity=False
-            ).hexdigest()
-
         return cls(
-            event_id=generated_id,  # Use the generated_id
-            event_type=event.event_type,
-            content=str(event),
+            event_id=event.event_id,
+            event_type=getattr(event, "event_type", type(event).__name__),
+            content=json.dumps(event.to_summary_dict(), default=str, sort_keys=True),
             timestamp=event.timestamp,
             tick=current_tick,
             agent_id=agent_id,
@@ -83,14 +86,17 @@ class MemoryEvent:
         )
 
     def calculate_decay(
-        self, current_time: datetime, decay_function: DecayFunction, retention_days: int
+        self,
+        current_time: datetime,
+        decay_function: DecayFunction,
+        retention_days: Optional[int],
     ) -> float:
         """Calculate memory decay factor based on age and decay function."""
-        age_days = (current_time - self.timestamp).days
-
-        if retention_days <= 0:
-            return 1.0  # No decay
-
+        age_days = (utc(current_time) - utc(self.timestamp)).total_seconds() / 86400
+        if age_days < 0:
+            return 0.0
+        if retention_days is None or retention_days <= 0:
+            return 1.0
         if age_days >= retention_days:
             return 0.0  # Completely decayed
 
@@ -141,12 +147,20 @@ class MemoryStore(ABC):
 class InMemoryStore(MemoryStore):
     """In-memory implementation for testing and development."""
 
-    def __init__(self):
+    def __init__(self, capacity: Optional[int] = None):
+        self.capacity = capacity
         self.memories: Dict[str, MemoryEvent] = {}
         self.domain_index: Dict[str, Set[str]] = {}
 
     async def store(self, memory: MemoryEvent) -> bool:
         """Store memory in in-memory dict."""
+        if self.capacity is not None and self.capacity <= 0:
+            return True
+        if memory.event_id in self.memories:
+            await self.remove([memory.event_id])
+        elif self.capacity is not None and len(self.memories) >= self.capacity:
+            # A bounded history is a FIFO by insertion, independent of access.
+            await self.remove([next(iter(self.memories))])
         self.memories[memory.event_id] = memory
 
         # Update domain index
@@ -180,14 +194,17 @@ class InMemoryStore(MemoryStore):
                     candidates.append(memory)
 
         # Sort by importance score and recency
-        candidates.sort(key=lambda m: (m.importance_score, m.timestamp), reverse=True)
-        return candidates[:limit]
+        candidates.sort(
+            key=lambda m: (m.importance_score, utc(m.timestamp), m.event_id),
+            reverse=True,
+        )
+        return candidates[: max(limit, 0)]
 
     async def get_all(self, domain: Optional[str] = None) -> List[MemoryEvent]:
         """Get all memories, optionally filtered by domain."""
         if domain:
             memory_ids = self.domain_index.get(domain, set())
-            return [self.memories[mid] for mid in memory_ids if mid in self.memories]
+            return [m for mid, m in self.memories.items() if mid in memory_ids]
         return list(self.memories.values())
 
     async def remove(self, memory_ids: List[str]) -> bool:
@@ -200,6 +217,8 @@ class InMemoryStore(MemoryStore):
                 # Update domain index
                 if memory.domain in self.domain_index:
                     self.domain_index[memory.domain].discard(memory_id)
+                    if not self.domain_index[memory.domain]:
+                        del self.domain_index[memory.domain]
 
         return True
 
@@ -226,14 +245,15 @@ class DualMemoryManager:
         self.config = config
         self.agent_id = agent_id
         self.current_tick = 0
+        self.current_time: Optional[datetime] = None
         self.last_reflection_time: Optional[datetime] = None
 
         # Initialize memory stores
         self.short_term_store = self._create_memory_store(
-            self.config.short_term_store_type
+            self.config.short_term_store_type, self.config.short_term_capacity
         )
         self.long_term_store = self._create_memory_store(
-            self.config.long_term_store_type
+            self.config.long_term_store_type, self.config.long_term_capacity
         )
 
         # Memory access tracking
@@ -295,59 +315,51 @@ class DualMemoryManager:
         if not self.config.is_memory_enabled():
             return []
 
-        max_memories = max_memories or self.config.max_retrieval_events
-
-        # Retrieve from both stores
-        short_term_memories = []
-        long_term_memories = []
-
+        limit = (
+            self.config.max_retrieval_events if max_memories is None else max_memories
+        )
+        if limit <= 0:
+            return []
+        stores: list[tuple[MemoryStore, DecayFunction, Optional[int]]] = []
         if self.config.memory_mode != MemoryMode.LONG_TERM_ONLY:
-            short_term_memories = await self.short_term_store.retrieve(
-                query, max_memories, domain
-            )
-
-        if self.config.memory_mode != MemoryMode.SHORT_TERM_ONLY:
-            long_term_memories = await self.long_term_store.retrieve(
-                query, max_memories, domain
-            )
-
-        # Combine and rank memories
-        all_memories = short_term_memories + long_term_memories
-
-        # Apply decay to memories
-        current_time = datetime.now()
-        decayed_memories = []
-
-        for memory in all_memories:
-            if memory in short_term_memories:
-                decay_factor = memory.calculate_decay(
-                    current_time,
+            stores.append(
+                (
+                    self.short_term_store,
                     self.config.short_term_decay_function,
                     self.config.short_term_retention_days,
                 )
-            else:
-                decay_factor = memory.calculate_decay(
-                    current_time,
+            )
+        if self.config.memory_mode != MemoryMode.SHORT_TERM_ONLY:
+            stores.append(
+                (
+                    self.long_term_store,
                     self.config.long_term_decay_function,
-                    self.config.long_term_retention_days or 365,
+                    self.config.long_term_retention_days,
                 )
+            )
 
-            if decay_factor > 0:
-                # Adjust importance score by decay
-                memory.importance_score *= decay_factor
-                decayed_memories.append(memory)
-
-                # Update access tracking
-                memory.access_count += 1
-                memory.last_accessed = current_time
-
-        # Sort by adjusted importance score
-        decayed_memories.sort(key=lambda m: m.importance_score, reverse=True)
-
-        # Track retrieval stats
+        now = self.now()
+        ranked = []
+        for store, decay, days in stores:
+            # Filtering by age must precede the top-k cut, even within one store.
+            for memory in await store.retrieve(query, await store.size(), domain):
+                factor = memory.calculate_decay(now, decay, days)
+                if factor > 0:
+                    ranked.append((memory.importance_score * factor, memory))
+        ranked.sort(
+            key=lambda pair: (pair[0], utc(pair[1].timestamp), pair[1].event_id),
+            reverse=True,
+        )
+        selected = []
+        for score, memory in ranked[:limit]:
+            memory.access_count += 1
+            memory.last_accessed = now
+            selected.append(replace(memory, importance_score=score))
         self.retrieval_stats[query] = self.retrieval_stats.get(query, 0) + 1
+        return selected
 
-        return decayed_memories[:max_memories]
+    def now(self) -> datetime:
+        return self.current_time or datetime.now(timezone.utc)
 
     async def should_reflect(self, current_time: datetime) -> bool:
         """Check if reflection should be triggered based on configuration."""
@@ -357,7 +369,7 @@ class DualMemoryManager:
         if self.last_reflection_time is None:
             return True
 
-        time_since_reflection = current_time - self.last_reflection_time
+        time_since_reflection = utc(current_time) - utc(self.last_reflection_time)
         reflection_interval = timedelta(hours=self.config.reflection_frequency_hours)
 
         return time_since_reflection >= reflection_interval
@@ -396,26 +408,12 @@ class DualMemoryManager:
 
         return True
 
-    def _create_memory_store(self, store_type: MemoryStoreType) -> MemoryStore:
-        """
-        Factory method to create memory store instances based on configuration.
-        Raises ValueError for unsupported types to prevent silent configuration errors.
-
-        Args:
-            store_type: Type of memory store to create
-
-        Returns:
-            Instance of the requested memory store
-        """
-        if store_type == MemoryStoreType.IN_MEMORY:
-            return InMemoryStore()
-        # Add other store types here when implemented (e.g., if store_type == MemoryStoreType.VECTOR_DB:)
-        else:
-            # Test expectation: warn and fall back to InMemoryStore for unsupported types
-            logger.warning(
-                f"Unsupported memory store type: {store_type}. Falling back to InMemoryStore."
-            )
-            return InMemoryStore()
+    def _create_memory_store(
+        self, store_type: MemoryStoreType, capacity: int
+    ) -> MemoryStore:
+        if store_type != MemoryStoreType.IN_MEMORY:
+            raise ValueError(f"Unsupported memory store {store_type}")
+        return InMemoryStore(capacity)
 
     async def _calculate_importance_score(self, memory: MemoryEvent) -> float:
         """
@@ -432,11 +430,14 @@ class DualMemoryManager:
 
         return min(1.0, base_score * domain_weight)
 
-    def update_tick(self, tick: int):
+    def update_tick(self, tick: int, current_time: Optional[datetime] = None) -> None:
         """Update current tick for memory timestamp tracking."""
         self.current_tick = tick
+        self.current_time = utc(current_time) if current_time is not None else None
 
-    async def get_memories_for_promotion(self) -> List[MemoryEvent]:
+    async def get_memories_for_promotion(
+        self, current_time: Optional[datetime] = None
+    ) -> List[MemoryEvent]:
         """Get short-term memories that should be considered for promotion."""
         if not self.config.should_use_reflection():
             return []
@@ -445,22 +446,26 @@ class DualMemoryManager:
 
         # Filter out memories that are too recent (give them time to be accessed)
         min_age = timedelta(hours=1)  # Minimum age before consideration
-        current_time = datetime.now()
+        current_time = utc(current_time) if current_time is not None else self.now()
 
         candidates = [
             memory
             for memory in all_short_term
-            if (current_time - memory.timestamp) > min_age
+            if (current_time - utc(memory.timestamp)) >= min_age
         ]
 
         return candidates
 
-    async def promote_memories(self, memories_to_promote: List[MemoryEvent]) -> bool:
+    async def promote_memories(
+        self,
+        memories_to_promote: List[MemoryEvent],
+        current_time: Optional[datetime] = None,
+    ) -> bool:
         """Promote memories from short-term to long-term storage."""
         if not memories_to_promote:
             return True
 
-        current_time = datetime.now()
+        current_time = utc(current_time) if current_time is not None else self.now()
         promoted_count = 0
 
         for memory in memories_to_promote:

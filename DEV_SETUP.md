@@ -23,6 +23,7 @@ Each pytest process uses a separate SQLite database in a temporary directory. Th
 | Ledger balances and concurrency | `poetry run python -m pytest tests/unit/test_ledger_integrity.py tests/repro/test_ledger_concurrency.py` |
 | In-memory worker communication and batching | `poetry run python -m pytest tests/unit/test_infrastructure_complete.py` |
 | Metrics and reproducibility reports | `poetry run python -m pytest tests/unit/test_statistical_validator.py tests/unit/test_reproducibility_reports.py` |
+| [Delayed recall](docs/cognitive_memory.md#experimental-memory-suite) | `poetry run python scripts/recall_probe.py --check` |
 | Studio, browser sources and local HTTP server | `poetry run python -m pytest tests/unit/test_studio.py` |
 | Paired orders and exported comparisons | `python scripts/studio_trials.py --check` and `poetry run python -m pytest tests/unit/test_studio_trials.py` |
 | Chart math, imports and browser worker lifecycle | `node --test tests/studio/*.mjs` with Node 22+ |
