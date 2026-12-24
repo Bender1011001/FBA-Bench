@@ -1,5 +1,7 @@
 # T2 pricing control and saved records
 
+[Studio's 32-seed comparisons](studio-trials.md) test how adaptive pricing, a fixed list price and a markup affect a three-product shop. The control below isolates the budget rule for a single product.
+
 ## A market independent of the seller's price
 
 Use the optional `market_reference_price` on a product in the T2 settings. The following example shows one product in the settings list.

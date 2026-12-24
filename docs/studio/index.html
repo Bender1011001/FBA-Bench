@@ -11,6 +11,7 @@
     <title>Market simulation · FBA-Bench Studio</title>
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./studio.css" />
+    <link rel="stylesheet" href="./trials.css" />
     <script type="module" src="./studio.js"></script>
   </head>
   <body>
@@ -53,6 +54,9 @@
             <p id="subtitle" class="subtitle"></p>
           </div>
           <div class="actions">
+            <button class="btn" id="jump-trials" aria-label="Jump to the 32-seed study" hidden>
+              <i data-icon="compare"></i>32 seeds
+            </button>
             <button class="btn" id="export"><i data-icon="download"></i>Export</button>
             <button class="btn primary" id="new">
               <i data-icon="plus"></i><span>New run</span>
@@ -139,6 +143,7 @@
             <div class="plot" id="compare-plot"></div>
             <div id="delta"></div>
           </div>
+          <section class="panel" id="trials" tabindex="-1" aria-label="Paired experiments"></section>
         </section>
         <section id="library" hidden aria-label="Run library">
           <div class="panel">

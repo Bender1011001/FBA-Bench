@@ -14,6 +14,8 @@ These use Python 3.10+ and the standard library. Add `--json` for row-level resu
 
 For the full suite use Python 3.12, Poetry 2.4.1 and the [development setup](DEV_SETUP.md). Run `poetry run python -m pytest tests -ra`. Use `make ci-local` for the broader checks including a local site build. Provider runs can spend money. Keep credentials out of the checkout, generated reports and commits.
 
+Verify both paired customer studies with `python scripts/studio_trials.py --check`. Use `--json` for all 64 pairs. See the [experiment protocol](experiments/studio-trials.md).
+
 ## Where to work
 
 - `src/fba_bench_core` contains the simulation clock. `src/fba_bench_api` serves FastAPI.

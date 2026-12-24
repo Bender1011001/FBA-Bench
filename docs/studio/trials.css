@@ -1,0 +1,224 @@
+#trials {
+  scroll-margin-top: 14px;
+  margin-top: 20px;
+  padding: 22px 24px;
+}
+.trial-heading,
+.trial-actions,
+.trial-working,
+.trial-inspect,
+.trial-caption,
+.trial-axis {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.trial-heading,
+.trial-caption,
+.trial-axis {
+  justify-content: space-between;
+}
+#trials .fine {
+  margin-top: 10px;
+  max-width: 90ch;
+}
+#trial-network {
+  font-size: 12px;
+}
+.trial-working {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--leaf);
+  gap: 14px;
+}
+.trial-working progress {
+  flex: 1;
+  min-width: 60px;
+  height: 8px;
+}
+#trial-error {
+  color: var(--rust);
+  font-size: 14px;
+  margin-top: 12px;
+}
+.trial-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border: 1px solid var(--subline);
+  background: var(--pale);
+  border-radius: 12px;
+  margin: 22px 0;
+}
+.trial-metrics > div {
+  padding: 18px 20px;
+  display: grid;
+  gap: 5px;
+}
+.trial-metrics span,
+.trial-caption span,
+.trial-axis {
+  color: var(--muted);
+  font-size: 13px;
+}
+.trial-metrics strong {
+  font-size: 23px;
+  font-weight: 620;
+  letter-spacing: -0.5px;
+}
+.trial-caption b {
+  font-size: 14px;
+  font-weight: 590;
+}
+.trial-chart {
+  position: relative;
+  display: flex;
+  height: 145px;
+  margin: 28px 0 12px 78px;
+}
+.trial-grid {
+  position: absolute;
+  left: -78px;
+  right: 0;
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.trial-grid::after {
+  content: "";
+  border-top: 1px dashed var(--line);
+  flex: 1;
+}
+.trial-chart button {
+  display: block;
+  position: relative;
+  padding: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  border-radius: 0;
+}
+.trial-chart button:hover {
+  background: var(--pale);
+}
+.trial-chart button[aria-pressed="true"] {
+  background: var(--tint);
+}
+.trial-chart em {
+  position: absolute;
+  left: 13%;
+  width: 74%;
+  min-height: 2px;
+  display: block;
+  border-radius: 3px 3px 0 0;
+  opacity: 0.75;
+}
+.trial-chart em.gain {
+  background: var(--green);
+}
+.trial-chart em.loss {
+  background: var(--orange);
+  border-radius: 0 0 3px 3px;
+}
+.trial-chart em.even {
+  background: var(--soft);
+  transform: translateY(-100%);
+}
+.trial-chart button:is(:hover, [aria-pressed="true"]) em {
+  opacity: 1;
+}
+.trial-chart button[aria-pressed="true"] em {
+  outline: 1px solid var(--ink);
+  outline-offset: 1px;
+}
+.trial-axis {
+  margin-left: 78px;
+  font-size: 12px;
+}
+.trial-inspect {
+  margin-top: 16px;
+  gap: 14px;
+  font-size: 14px;
+}
+#seed-info {
+  flex: 1;
+  line-height: 1.6;
+}
+#seed-choice {
+  font-size: 14px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+}
+@media (max-width: 850px) {
+  .trial-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .trial-metrics > div {
+    padding: 14px 16px;
+  }
+}
+@media (max-width: 580px) {
+  #trials {
+    padding: 16px 14px;
+  }
+  .trial-heading {
+    gap: 12px;
+  }
+  .trial-heading h2 {
+    font-size: 16px;
+  }
+  .trial-actions {
+    gap: 6px;
+  }
+  .trial-actions .btn {
+    padding: 0 10px;
+    height: 38px;
+  }
+  .trial-metrics {
+    margin: 16px 0;
+  }
+  .trial-metrics > div {
+    padding: 12px 9px;
+  }
+  .trial-metrics strong {
+    font-size: clamp(16px, 4.7vw, 21px);
+  }
+  .trial-metrics span,
+  .trial-caption span {
+    font-size: 12px;
+  }
+  .trial-chart {
+    height: 120px;
+    margin: 24px 0 12px 58px;
+  }
+  .trial-axis {
+    margin-left: 58px;
+  }
+  .trial-grid {
+    left: -58px;
+    font-size: 10.5px;
+    gap: 2px;
+  }
+  #seed-info {
+    order: 3;
+    flex: 0 0 100%;
+    font-size: 13px;
+  }
+  .trial-inspect {
+    gap: 9px;
+    justify-content: space-between;
+  }
+  #seed-choice {
+    font-size: 16px;
+  }
+  #seed-open {
+    height: 38px;
+  }
+}

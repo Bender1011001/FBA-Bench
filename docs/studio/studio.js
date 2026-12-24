@@ -16,6 +16,7 @@ import {
   validate,
 } from "./data.js";
 import { draw } from "./chart.js";
+import { StudyPanel, checkStudy } from "./trials.js";
 import { $, dailyPanel, eventPanel, icon, inspection, metricPanel, productPanel } from "./ui.js";
 import {
   settingsPanel,
@@ -150,7 +151,22 @@ async function localSimulation(settings, signal) {
 }
 
 let readyInBrowser = false;
+let trials;
+async function compute(config, signal, progress) {
+  if (local) return localSimulation(config, signal);
+  progress("Preparing the browser engine…");
+  try {
+    const { runInBrowser } = await import("./web-sim.js");
+    const result = await runInBrowser(config, book.runs[0], signal, progress);
+    readyInBrowser = true;
+    return result;
+  } catch (error) {
+    readyInBrowser = false;
+    throw error;
+  }
+}
 function setup() {
+  trials.cancel();
   const original = run;
   openDialog("New simulation", setupPanel(original, book));
   const form = $("run-form");
@@ -211,14 +227,7 @@ function setup() {
     try {
       let selected = previous;
       if (!selected) {
-        let result;
-        if (local) result = await localSimulation(config, signal);
-        else {
-          progress("Preparing the browser engine…");
-          const { runInBrowser } = await import("./web-sim.js");
-          result = await runInBrowser(config, book.runs[0], signal, progress);
-          readyInBrowser = true;
-        }
+        const result = await compute(config, signal, progress);
         if (signal.aborted || !form.isConnected || !$("dialog").open) return;
         if (!equalRecord(config, result.config))
           throw new Error("Run settings differ from the request. Reload Studio.");
@@ -251,14 +260,21 @@ function exportRun(kind) {
     kind === "csv"
       ? csv(run)
       : JSON.stringify(kind === "settings" ? run.config : run, null, 2) + "\n";
-  const blob = new Blob([data], { type: kind === "csv" ? "text/csv" : "application/json" });
+  download(
+    `fba-${run.id}${kind === "settings" ? "-settings" : ""}.${kind === "csv" ? "csv" : "json"}`,
+    data,
+    kind === "csv" ? "text/csv" : "application/json"
+  );
+  close();
+}
+function download(filename, data, type) {
+  const blob = new Blob([data], { type });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `fba-${run.id}${kind === "settings" ? "-settings" : ""}.${kind === "csv" ? "csv" : "json"}`;
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
-  close();
 }
 function setPlayback() {
   const action = timer ? "Pause" : day === run.days.length ? "Play from first day" : "Play";
@@ -390,6 +406,7 @@ function setPair() {
       : "Matched customer offers · Same order IDs, quantities and budgets";
   $("match").className = paired && !imported ? "paired" : "different";
   $("delta").innerHTML = comparison(run, other, n);
+  trials.show(run.config, other.config);
   plot();
 }
 function showLibrary() {
@@ -408,6 +425,7 @@ function render() {
     .querySelectorAll("[data-view]")
     .forEach((a) => a.setAttribute("aria-current", view === a.dataset.view ? "page" : "false"));
   $("export").hidden = view !== "overview";
+  $("jump-trials").hidden = view !== "compare";
   $("title").textContent =
     view === "overview"
       ? scenarios[run.config.scenario]
@@ -430,11 +448,17 @@ function render() {
   $("parameters").hidden = view !== "overview";
   if (view === "overview") renderDay();
   if (view === "compare") setPair();
+  else trials.cancel();
   if (view === "library") showLibrary();
 }
 
 function bind() {
   $("new").onclick = setup;
+  $("jump-trials").onclick = () => {
+    $("notice").hidden = true;
+    $("trials").focus({ preventScroll: true });
+    $("trials").scrollIntoView({ block: "start" });
+  };
   $("export").onclick = () => openDialog("Export run", exportPanel(run));
   $("mode").onclick = showGuide;
   $("parameters").onclick = () => openDialog("Run settings", settingsPanel(run));
@@ -619,6 +643,31 @@ async function start() {
   if (book.format !== "fba-studio/1" || !book.runs.length)
     throw new Error("Unexpected run library version.");
   book.runs.forEach((r) => validate(r, book));
+  book.published = [];
+  try {
+    const saved = await fetch("./pairs.json");
+    if (!saved.ok) throw new Error("No published pairs");
+    const studies = await saved.json();
+    book.published = studies.map((s) => checkStudy(s, s.a, s.b));
+  } catch {
+    notify("Saved studies are unavailable. You can still calculate new pairs in Compare.");
+  }
+  trials = new StudyPanel($("trials"), book, {
+    compute,
+    download,
+    equal: equalRecord,
+    needsPython: () => !local && !readyInBrowser,
+    clearNotice: () => {
+      $("notice").hidden = true;
+    },
+    openPair: (a, b) => {
+      const left = store(a, false),
+        right = store(b, false);
+      loadRun(left, right);
+      window.scrollTo(0, 0);
+      notify("Opened seed " + a.config.seed + " on both sides.");
+    },
+  });
   loadSaved();
   run = book.runs[0];
   other = partner(run);

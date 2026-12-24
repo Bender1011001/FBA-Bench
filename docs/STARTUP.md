@@ -25,6 +25,10 @@ The browser opens at [127.0.0.1:8765](http://127.0.0.1:8765/). Press Ctrl+C in t
 3. Open **Compare**. Run A and Run B have matching offer streams when the ordered lists of customer budgets, quantities, products and order IDs agree. A different stream changes the interpretation. For unequal durations the table stops at the shorter run.
 4. Use **New run** to change the market, seed, duration, opening cash, price adjustment or stock target. **Export** saves a replay, settings or daily CSV. Use **Run library** to reopen a replay, including a local run on the published site. Imported data is checked for arithmetic consistency. Only a fresh simulation can confirm the result for those settings.
 
+## Repeat across seeds
+
+In **Compare**, choose **32 seeds**. Use a fixed market on both sides with identical opening cash, scenario and duration. Change the policy, adjustment or stock target. Studio checks that both runs for each seed face the same ordered customer offers. Select a bar and **Open pair** to review both daily histories. Download JSON from the study panel and run `python scripts/studio_trials.py --verify pair.json` with your file name to reproduce it. Use `python scripts/studio_trials.py --check` to verify both [published studies](https://github.com/Bender1011001/FBA-Bench/blob/main/experiments/studio-trials.md).
+
 ## What is measured
 
 The three pricing policies are fixed rules. All request every order. Each order contains one or two units. Customers draw a budget per unit within 10% of the market reference. A buyer with too little budget leaves before stock is checked. All transactions use US dollars. Records and CSV money columns use integer cents.

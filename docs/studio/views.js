@@ -92,6 +92,8 @@ export function guide(local) {
     <h3>Reading a replay</h3>
     <p>Select a metric, click the chart or use the day slider. Play advances one day per second at 1× speed. Use the arrow keys to step and the spacebar to pause. Open a product for its price decision and stock movements.</p>
     <p>The main totals cover all days through the selected day. Daily shows changes in cash and stock, daily sales and the share of orders filled that day. A market event appears every ten days from day 6 in the two shock scenarios.</p>
+    <h3>Repeat across 32 seeds</h3>
+    <p>In Compare, select 32 seeds. Keep the same fixed market, scenario, days and opening cash. Change the policy, stock target or price adjustment. Each bar shows the cash difference for one seed. Select a bar and choose Open pair to inspect the two daily records.</p>
     <h3>What the amounts mean</h3>
     <p>Cash balance equals opening cash plus sales less purchases of new stock. The opening inventory is already on hand and costs nothing in this cash calculation. A change in cash is different from accounting profit.</p>
     <p>Each item starts with three days of nominal orders in units. Stock is ordered when opening units are at most two days of demand or half the target, whichever is lower. A purchase that exceeds the remaining cash is skipped.</p>

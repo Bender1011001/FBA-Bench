@@ -25,6 +25,9 @@ ASSETS = {
     "chart.js": "text/javascript;charset=utf-8",
     "data.js": "text/javascript;charset=utf-8",
     "samples.json": "application/json",
+    "trials.css": "text/css;charset=utf-8",
+    "trials.js": "text/javascript;charset=utf-8",
+    "pairs.json": "application/json",
     "mark.svg": "image/svg+xml",
 }
 STATIC = b'name="studio" content="replay"'

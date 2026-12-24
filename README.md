@@ -8,6 +8,8 @@ FBA-Bench is an experimental e-commerce simulator for evaluating AI agents. Foll
 
 **Try one change.** Open **New run**, set the price adjustment to **+5%** and select **Compare with the current run**. In the default 30-day market that change cuts filled orders from 951 to 540 against the same 1,706 offers. The adaptive policy also reacts to changing stock. This is one synthetic scenario.
 
+[Repeat the comparison on 32 seeds](experiments/studio-trials.md). The markup reduced closing cash in all 32 pairs. The [records](docs/studio/pairs.json) include inventory and every pair of order counts.
+
 Nine examples open immediately. Custom runs load Python in a browser worker on demand. Studio uses fixed decision rules. The archived AI evaluations are a separate dataset.
 
 For offline use, run the command below with Python 3.10 or newer. On Windows you can also double-click `FBA-Studio.cmd`.
