@@ -3,11 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from money import Money  # For consistent Money->string defaults
 
-# Import pattern consistent with realtime router to avoid circulars
-from fba_bench_api.core.state import dashboard_service
+from fba_bench_api.core.state import dashboard_for
 
 router = APIRouter(prefix="/api/metrics", tags=["Metrics"])
 
@@ -55,13 +54,13 @@ def _audit_defaults() -> Dict[str, Any]:
 
 
 @router.get("/audit")
-async def get_audit() -> Dict[str, Any]:
+async def get_audit(request: Request) -> Dict[str, Any]:
     """
     GET /api/metrics/audit
     Returns live audit metrics if available, otherwise a stable default shape.
     """
     try:
-        ds = dashboard_service
+        ds = dashboard_for(request)
         audit = getattr(ds, "audit_service", None) if ds else None
         if not audit:
             return _audit_defaults()
@@ -92,13 +91,13 @@ def _ledger_defaults() -> Dict[str, Any]:
 
 
 @router.get("/ledger")
-async def get_ledger() -> Dict[str, Any]:
+async def get_ledger(request: Request) -> Dict[str, Any]:
     """
     GET /api/metrics/ledger
     Returns balance sheet snapshot with Money values as strings and ISO timestamp.
     """
     try:
-        ds = dashboard_service
+        ds = dashboard_for(request)
         ledger = getattr(ds, "ledger_service", None) if ds else None
         if not ledger:
             return _ledger_defaults()
@@ -137,14 +136,14 @@ def _bsr_defaults() -> Dict[str, Any]:
 
 
 @router.get("/bsr")
-async def get_bsr() -> Dict[str, Any]:
+async def get_bsr(request: Request) -> Dict[str, Any]:
     """
     GET /api/metrics/bsr
     Returns product index metrics and optional market EMA metrics.
     Indices are numbers or null; EMA values serialized as strings.
     """
     try:
-        ds = dashboard_service
+        ds = dashboard_for(request)
         bsr = getattr(ds, "bsr_service", None) if ds else None
         now_iso = _now_iso()
         if not bsr:
@@ -178,7 +177,7 @@ async def get_bsr() -> Dict[str, Any]:
                 }
             )
 
-        market = {}
+        market: Dict[str, Any] = {}
         try:
             market = bsr.get_market_metrics() or {}
         except Exception:
@@ -194,7 +193,7 @@ async def get_bsr() -> Dict[str, Any]:
             resp["market_ema_conversion"] = str(market.get("market_ema_conversion"))
         if market.get("competitor_count") is not None:
             try:
-                resp["competitor_count"] = int(market.get("competitor_count"))
+                resp["competitor_count"] = int(market["competitor_count"])
             except Exception:
                 pass
 
@@ -207,13 +206,13 @@ async def get_bsr() -> Dict[str, Any]:
 
 
 @router.get("/fees")
-async def get_fees() -> Dict[str, Dict[str, Any]]:
+async def get_fees(request: Request) -> Dict[str, Dict[str, Any]]:
     """
     GET /api/metrics/fees
     Returns fee summary keyed by fee type with totals, counts, and averages.
     """
     try:
-        ds = dashboard_service
+        ds = dashboard_for(request)
         fee_agg = getattr(ds, "fee_aggregator", None) if ds else None
         if not fee_agg:
             return {}

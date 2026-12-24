@@ -64,6 +64,20 @@ This list is intentionally high-level; use Swagger/OpenAPI for the canonical sch
 - War Games (experimental):
   - Routes are mounted under `/api/v1/wargames/...` (see note below)
 
+## Market examples and dashboard snapshots
+
+`GET /api/v1/templates` returns two bundled T2 examples with the same asking price of $11. Only the fixed example sets `market_reference_price` to $10. Both URL spellings, with and without a trailing slash, return the same examples. The catalog is independent of the working directory.
+
+The HTTP dashboard reads a `DashboardAPIService` attached to `app.state.dashboard_service`. Use one per application to keep independent simulations separate. Attach it to the same event bus as the simulation, call `await dashboard.start()` before publishing events and `await dashboard.stop()` when finished. See the [in-memory example](https://github.com/Bender1011001/FBA-Bench/blob/main/tests/unit/api/test_market_snapshot.py).
+
+| Request | Response |
+| --- | --- |
+| `GET /api/v1/simulation/snapshot` | Idle without an attached run, running while subscribed, then stopped with the last recorded totals. Revenue and profit are in dollars. The dashboard stores cents internally. |
+| `GET /api/v1/simulation/events?event_type=sales&since_tick=4&limit=20` | Sales from tick four onwards. Select `commands` for price changes or omit the event type for both. Limits range from 1 to 100. |
+| `GET /api/metrics/fees` | Recorded fees by type if a fee collector is attached. |
+
+A failed snapshot or event-history read returns HTTP 503. Invalid filters return 422. The [standalone Studio](https://fbabench.com/studio/) runs a separate T2 market and has no dependency on this server.
+
 ## Realtime WebSocket
 
 Endpoints:

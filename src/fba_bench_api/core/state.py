@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import UUID
 
+from fastapi import Request
+
 try:
     # Preferred project logger
     from fba_bench.core.logging import setup_logging  # noqa: F401
@@ -16,7 +18,6 @@ try:
 except Exception:
     logger = logging.getLogger(__name__)
 
-# External, already in your repo (lifespan populates these)
 from services.dashboard_api_service import DashboardAPIService
 
 from fba_bench_api.core.redis_client import get_redis
@@ -31,9 +32,14 @@ experiment_configs_db: Dict[str, Dict[str, Any]] = {}
 simulation_configs_db: Dict[str, Dict[str, Any]] = {}
 templates_db: Dict[str, Dict[str, Any]] = {}
 
-# Long-lived singletons initialized in lifespan
+# Legacy references for programs that run one simulation per process.
 dashboard_service: Optional[DashboardAPIService] = None
 active_event_bus: Optional[EventBus] = None
+
+
+def dashboard_for(request: Request) -> Optional[DashboardAPIService]:
+    """Prefer a dashboard attached to this app. An explicit None means idle."""
+    return getattr(request.app.state, "dashboard_service", dashboard_service)
 
 
 # --------------------------------------------------------------------------------------

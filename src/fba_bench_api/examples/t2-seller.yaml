@@ -1,0 +1,12 @@
+products:
+  - sku: sample
+    name: Sample
+    cost: 2
+    price: 11
+    stock: 100000
+    daily_demand: 40
+benchmark:
+  recession_demand_multiplier: 1.0
+market:
+  event_probability: 0.0
+  competitors_per_product: 2

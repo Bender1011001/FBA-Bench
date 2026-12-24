@@ -2,8 +2,9 @@ import datetime
 import hashlib
 import json
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -35,12 +36,26 @@ class SnapshotMetadata:
     llm_cache_status: Dict[str, Any]
     determinism_validation: Dict[str, Any]
     snapshot_version: str = "2.0"
-    reproducibility_features_enabled: Dict[str, bool] = None
+    reproducibility_features_enabled: Dict[str, bool] = field(default_factory=dict)
 
 
-# Ensure the parent directory for artifacts exists
-ARTIFACTS_DIR = Path("artifacts")
-ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+_DEFAULT_DIR = Path("artifacts")
+ARTIFACTS_DIR = _DEFAULT_DIR
+
+
+def _canonical(events: List[Dict[str, Any]]) -> str:
+    """Compare JSON events before any tabular conversion can coerce their values."""
+    if not isinstance(events, list) or any(not isinstance(e, dict) for e in events):
+        raise ValueError("Expected a list of event objects")
+    return json.dumps(events, allow_nan=False, sort_keys=True, separators=(",", ":"))
+
+
+def _write_json(path: Path, content: str) -> None:
+    # Finish serialization and writing before replacing a previous run.
+    with TemporaryDirectory(dir=path.parent) as temp:
+        staged = Path(temp) / path.name
+        staged.write_text(content + "\n", encoding="utf-8")
+        staged.replace(path)
 
 
 class EventSnapshot:
@@ -59,152 +74,69 @@ class EventSnapshot:
     # Expose artifacts directory as a class attribute for external callers/tests
     ARTIFACTS_DIR = ARTIFACTS_DIR
 
-    @staticmethod
-    def _create_event_df(events: List[Dict[str, Any]]) -> pd.DataFrame:
-        """Converts a list of event dictionaries into a Pandas DataFrame without mutating inputs."""
-        if not events:
-            return pd.DataFrame()  # Return empty DataFrame if no events
+    @classmethod
+    def directory(cls) -> Path:
+        """Support both the module default and per-class directory overrides."""
+        return ARTIFACTS_DIR if cls.ARTIFACTS_DIR == _DEFAULT_DIR else cls.ARTIFACTS_DIR
 
-        # Build a normalized copy of events to avoid in-place mutation of caller data
-        normalized_events: List[Dict[str, Any]] = []
-        for event in events:
-            e = dict(event)  # shallow copy per event
-            if "timestamp" not in e:
-                e["timestamp"] = datetime.datetime.now(
-                    datetime.timezone.utc
-                ).isoformat()
-            # Normalize 'type' to 'event_type' for compatibility with tests
-            if "event_type" not in e and "type" in e:
-                e["event_type"] = e["type"]
-            normalized_events.append(e)
+    @classmethod
+    def dump_events(
+        cls, events: List[Dict[str, Any]], git_sha: str, run_id: str
+    ) -> Path:
+        """Write exact event rows as Parquet when lossless, otherwise as JSON."""
+        raw = _canonical(events)
+        directory = cls.directory()
+        directory.mkdir(parents=True, exist_ok=True)
+        stem = f"{git_sha}_{run_id}"
+        json_path = directory / f"{stem}.json"
+        parquet = directory / f"{stem}.parquet"
 
-        df = pd.DataFrame(normalized_events)
-        # Ensure consistent column order for reproducibility, preferring common columns that exist
-        preferred = [
-            c for c in ["timestamp", "event_type", "type", "data"] if c in df.columns
-        ]
-        other_cols = [col for col in df.columns if col not in preferred]
-        df = df[preferred + sorted(other_cols)]
-        return df
-
-    @staticmethod
-    def dump_events(events: List[Dict[str, Any]], git_sha: str, run_id: str) -> Path:
-        """
-        Dumps the given event stream to a parquet file in the artifacts directory.
-        Filename format: artifacts/<git_sha>_<run_id>.parquet
-        Falls back to JSON if parquet engines are unavailable.
-
-        Always writes a snapshot file even if the event list is empty (JSON),
-        so downstream verification can still proceed using the JSON fallback.
-        """
-        file_base = f"{git_sha}_{run_id}"
-        parquet_path = ARTIFACTS_DIR / f"{file_base}.parquet"
-
-        # Handle empty events by writing a minimal JSON snapshot
-        if not events:
-            json_path = ARTIFACTS_DIR / f"{file_base}.json"
-            with open(json_path, "w") as f:
-                json.dump([], f, indent=2)
-            print(
-                f"Warning: No events to dump. Wrote empty JSON snapshot to: {json_path}"
-            )
-            return json_path
-
-        df = EventSnapshot._create_event_df(events)
-        try:
-            df.to_parquet(parquet_path, index=False)
-            print(f"Event snapshot dumped to: {parquet_path}")
-            return parquet_path
-        except (ImportError, RuntimeError, ValueError, OSError) as e:
-            # Fallback to JSON if parquet engine is not available
-            json_path = ARTIFACTS_DIR / f"{file_base}.json"
-            try:
-                # Write a dict with events to match enhanced loader expectations
-                records = df.to_dict(orient="records")
-                with open(json_path, "w") as f:
-                    json.dump(records, f, indent=2)
-                logger.warning(
-                    f"Parquet unavailable ({e}); wrote JSON snapshot to: {json_path}"
-                )
-                return json_path
-            except (OSError, IOError, TypeError):
-                # Re-raise the original exception if JSON fallback also fails
-                raise
+        # Sparse columns and mixed types can silently change integers or add nulls.
+        # Keep using JSON for a run that already has a JSON baseline.
+        if events and not json_path.exists():
+            with TemporaryDirectory(dir=directory) as temp:
+                staged = Path(temp) / parquet.name
+                try:
+                    pd.DataFrame(events).to_parquet(staged, index=False)
+                    if _canonical(cls.load_events(staged)) == raw:
+                        staged.replace(parquet)
+                        return parquet
+                except (
+                    ImportError,
+                    TypeError,
+                    ValueError,
+                    RuntimeError,
+                    OverflowError,
+                    OSError,
+                ) as exc:
+                    logger.debug("Using JSON for %s: %s", stem, exc)
+        _write_json(json_path, raw)
+        return json_path
 
     @staticmethod
     def load_events(file_path: Path) -> List[Dict[str, Any]]:
-        """
-        Loads an event stream from a parquet file, falling back to JSON if needed.
-        """
-        # Try parquet first if file exists
-        if file_path.exists():
-            try:
-                df = pd.read_parquet(file_path)
-                return df.to_dict(orient="records")
-            except (ImportError, RuntimeError, ValueError, OSError):
-                # Fall through to JSON fallback
-                pass
-
-        # Fallback: try JSON with same base name
-        json_path = (
-            file_path.with_suffix(".json") if file_path.suffix != ".json" else file_path
-        )
-        if json_path.exists():
-            with open(json_path) as f:
-                data = json.load(f)
-                # Ensure list of dicts
-                if isinstance(data, list):
-                    return data
-                raise ValueError(f"JSON snapshot format invalid: {json_path}")
-
-        raise FileNotFoundError(f"Event snapshot file not found: {file_path}")
+        """Read the requested snapshot. A missing Parquet path may have a JSON fallback."""
+        if file_path.suffix == ".parquet" and file_path.exists():
+            return pd.read_parquet(file_path).to_dict(orient="records")
+        json_path = file_path.with_suffix(".json")
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+        _canonical(data)
+        return data
 
     @staticmethod
     def compare_event_streams(
         events1: List[Dict[str, Any]], events2: List[Dict[str, Any]]
     ) -> bool:
-        """
-        Compares two event streams for exact equality.
-        This is crucial for golden snapshot testing.
-        """
-        df1 = EventSnapshot._create_event_df(events1)
-        df2 = EventSnapshot._create_event_df(events2)
-
-        # Basic check: same number of rows and columns
-        if df1.shape != df2.shape:
-            print(f"Shape mismatch: {df1.shape} vs {df2.shape}")
-            return False
-
-        # Advanced check: compare content ignoring potential minor float differences
-        # For exact reproducibility, floating point numbers should be identical too.
-        # Using .equals() for robust DataFrame comparison.
-        are_equal = df1.equals(df2)
-
-        if not are_equal:
-            print("Event stream mismatch detected.")
-            # For debugging, you might want to show differences:
-            # diff = df1.compare(df2) # Requires pandas >= 1.1
-            # print("Differences:\n", diff)
-
-        return are_equal
+        """Require the same events in the same order, ignoring object key order."""
+        return _canonical(events1) == _canonical(events2)
 
     @staticmethod
     def generate_event_stream_hash(events: List[Dict[str, Any]]) -> str:
-        """
-        Generates a deterministic hash of an event stream.
-        This is useful for quick integrity checks without loading full data.
-        """
+        """Fingerprint the same representation used for exact event comparison."""
+        data = _canonical(events)
         if not events:
             return "empty_event_stream"
-
-        df = EventSnapshot._create_event_df(events)
-        # Convert rows to canonical JSON strings (sorted keys) to avoid ordering issues
-        records = df.to_dict(orient="records")
-        canonical_list = [
-            json.dumps(rec, sort_keys=True, separators=(",", ":")) for rec in records
-        ]
-        canonical_string = "[" + ",".join(canonical_list) + "]"
-        return hashlib.sha256(canonical_string.encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha256(data.encode("utf-8")).hexdigest()[:16]
 
     @classmethod
     def log_llm_interaction(
@@ -306,7 +238,7 @@ class EventSnapshot:
             return None
 
         # Prepare enhanced event data
-        enhanced_data = {
+        enhanced_data: Dict[str, Any] = {
             "events": events,
             "snapshot_metadata": {
                 "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -330,82 +262,44 @@ class EventSnapshot:
         if include_reproducibility_metadata and cls._snapshot_metadata:
             enhanced_data["reproducibility_metadata"] = asdict(cls._snapshot_metadata)
 
-        # Save to both standard format (for compatibility) and enhanced format
-        file_name = f"{git_sha}_{run_id}.parquet"
-        enhanced_file_name = f"{git_sha}_{run_id}_enhanced.json"
-
-        standard_path = ARTIFACTS_DIR / file_name
-        enhanced_path = ARTIFACTS_DIR / enhanced_file_name
-
-        try:
-            # Save standard parquet format (events only)
-            df = cls._create_event_df(events)
-            df.to_parquet(standard_path, index=False)
-
-            # Save enhanced JSON format (everything)
-            with open(enhanced_path, "w") as f:
-                json.dump(enhanced_data, f, indent=2, separators=(",", ": "))
-
-            logger.info(f"Enhanced snapshot saved: {enhanced_path}")
-            logger.info(f"Standard snapshot saved: {standard_path}")
-
-            return enhanced_path
-
-        except (OSError, IOError, TypeError) as e:
-            logger.error(f"Failed to save enhanced snapshot: {e}")
-            # Fall back to standard dump
-            return cls.dump_events(events, git_sha, run_id)
+        # Metadata belongs to this file. Missing Parquet support must never discard it.
+        encoded = json.dumps(enhanced_data, allow_nan=False, indent=2)
+        standard = cls.dump_events(events, git_sha, run_id)
+        path = standard.with_name(f"{standard.stem}_enhanced.json")
+        _write_json(path, encoded)
+        return path
 
     @classmethod
     def load_enhanced_snapshot(cls, file_path: Path) -> Dict[str, Any]:
-        """
-        Load enhanced snapshot with all metadata.
-
-        Args:
-            file_path: Path to enhanced snapshot file
-
-        Returns:
-            Complete snapshot data including metadata
-        """
-        if not file_path.exists():
-            raise FileNotFoundError(f"Enhanced snapshot file not found: {file_path}")
-
-        try:
-            with open(file_path) as f:
-                data = json.load(f)
-
-            # If fallback JSON was produced by dump_events, it may be a bare list of events
-            if isinstance(data, list):
-                data = {"events": data}
-
-            # Ensure LLM interactions are included for compatibility with tests,
-            # even when we fell back to the simple JSON writer.
-            try:
-                if "llm_interactions" not in data:
-                    from dataclasses import asdict as _asdict
-
-                    data["llm_interactions"] = [
-                        _asdict(li) for li in cls._llm_interactions
-                    ]
-            except (ImportError, AttributeError, TypeError):
-                pass
-
-            # Also ensure reproducibility metadata is present for tests when fallback JSON was used
-            try:
-                if (
-                    "reproducibility_metadata" not in data
-                    and cls._snapshot_metadata is not None
-                ):
-                    data["reproducibility_metadata"] = asdict(cls._snapshot_metadata)
-            except (ImportError, AttributeError, TypeError):
-                pass
-
-            logger.info(f"Loaded enhanced snapshot: {file_path}")
-            return data
-
-        except (OSError, json.JSONDecodeError, ValueError) as e:
-            logger.error(f"Failed to load enhanced snapshot: {e}")
-            raise
+        """Read recorded evidence only, including legacy files with bare event lists."""
+        data = json.loads(file_path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            data = {"events": data}
+        if not isinstance(data, dict) or "events" not in data:
+            raise ValueError(f"Missing event list in {file_path}")
+        _canonical(data["events"])
+        calls = data.get("llm_interactions", [])
+        if not isinstance(calls, list) or any(not isinstance(c, dict) for c in calls):
+            raise ValueError(f"Invalid interaction list in {file_path}")
+        for i, call in enumerate(calls):
+            for key in ("prompt_hash", "model", "response_hash"):
+                if not isinstance(call.get(key), str) or not call[key].strip():
+                    raise ValueError(f"Missing {key} in interaction {i} of {file_path}")
+        for name in ("snapshot_metadata", "reproducibility_metadata"):
+            if not isinstance(data.get(name, {}), dict):
+                raise ValueError(f"Invalid {name} in {file_path}")
+        summary = data.get("snapshot_metadata", {})
+        for key, rows in (
+            ("event_count", data["events"]),
+            ("llm_interaction_count", calls),
+        ):
+            if key in summary and (
+                type(summary[key]) is not int or summary[key] != len(rows)
+            ):
+                raise ValueError(
+                    f"{key} in {file_path} does not match the recorded rows"
+                )
+        return data
 
     @classmethod
     def validate_snapshot_reproducibility(
@@ -430,7 +324,7 @@ class EventSnapshot:
             snapshot1 = cls.load_enhanced_snapshot(snapshot1_path)
             snapshot2 = cls.load_enhanced_snapshot(snapshot2_path)
 
-            validation_result = {
+            validation_result: Dict[str, Any] = {
                 "is_reproducible": True,
                 "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "snapshot1_path": str(snapshot1_path),
@@ -455,7 +349,7 @@ class EventSnapshot:
             llm1 = snapshot1.get("llm_interactions", [])
             llm2 = snapshot2.get("llm_interactions", [])
 
-            if llm1 and llm2:
+            if llm1 or llm2:
                 llm_match = cls._compare_llm_interactions(llm1, llm2, tolerance_config)
                 validation_result["llm_interactions_match"] = llm_match
 
@@ -467,13 +361,14 @@ class EventSnapshot:
             meta1 = snapshot1.get("reproducibility_metadata", {})
             meta2 = snapshot2.get("reproducibility_metadata", {})
 
-            if meta1 and meta2:
+            if meta1 or meta2:
                 # Compare key reproducibility settings
                 key_fields = ["simulation_mode", "master_seed"]
-                for field in key_fields:
-                    if meta1.get(field) != meta2.get(field):
+                missing = object()
+                for key in key_fields:
+                    if meta1.get(key, missing) != meta2.get(key, missing):
                         validation_result["warnings"].append(
-                            f"Reproducibility metadata differs: {field}"
+                            f"Reproducibility metadata differs: {key}"
                         )
 
             # Generate statistics
@@ -492,7 +387,7 @@ class EventSnapshot:
 
             return validation_result
 
-        except (OSError, json.JSONDecodeError, ValueError) as e:
+        except (OSError, TypeError, ValueError) as e:
             logger.error(f"Snapshot validation failed: {e}")
             return {
                 "is_reproducible": False,
@@ -536,11 +431,12 @@ class EventSnapshot:
                 "temperature",
                 "response_hash",
                 "deterministic_mode",
+                "validation_passed",
             ]
 
-            for field in critical_fields:
-                if int1.get(field) != int2.get(field):
-                    logger.warning(f"LLM interaction {i} field mismatch: {field}")
+            for key in critical_fields:
+                if int1.get(key) != int2.get(key):
+                    logger.warning(f"LLM interaction {i} field mismatch: {key}")
                     return False
 
             # Compare response time with tolerance
@@ -593,7 +489,7 @@ class EventSnapshot:
             "deterministic_calls": deterministic_calls,
             "validation_failures": validation_failures,
             "average_response_time_ms": avg_response_time,
-            "models_used": list(models_used),
+            "models_used": sorted(models_used),
             "first_interaction": (
                 cls._llm_interactions[0].timestamp if cls._llm_interactions else None
             ),

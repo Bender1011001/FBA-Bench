@@ -3,9 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, Literal, Optional, Set
 
 import jwt
 
@@ -14,13 +13,14 @@ from fastapi import (
     Header,
     HTTPException,
     Query,
+    Request,
     WebSocket,
     WebSocketDisconnect,
 )
 
 from fba_bench_api.core.redis_client import RedisClient
-from fba_bench_api.core.state import dashboard_service
-from fba_bench_api.models.api import RecentEventsResponse, SimulationSnapshot
+from fba_bench_api.core.state import dashboard_for
+from fba_bench_api.models.api import RecentEventsResponse, SimStatus, SimulationSnapshot
 from fba_bench_api.core.security import (
     AUTH_ENABLED,
     AUTH_JWT_PUBLIC_KEYS,
@@ -62,18 +62,6 @@ def _extract_ws_token(websocket: WebSocket) -> dict:
 #   {"type":"error","error":"message"}
 
 
-def _current_status() -> str:
-    """Best-effort simulation status."""
-    try:
-        return (
-            "running"
-            if (dashboard_service and getattr(dashboard_service, "is_running", False))
-            else "idle"
-        )
-    except Exception:
-        return "idle"
-
-
 def _now_iso() -> str:  # Keep as helper for other functions
     return datetime.now(tz=timezone.utc).isoformat()
 
@@ -83,52 +71,57 @@ def _now_iso() -> str:  # Keep as helper for other functions
     tags=["simulation"],
     response_model=SimulationSnapshot,
 )
-async def get_simulation_snapshot():
-    """
-    Return a canonical simulation snapshot.
-
-    Payload:
-      - status: "idle" | "running" | "stopped"
-      - tick: int
-      - kpis: { revenue: float, profit: float, units_sold: int }
-      - agents: [{ slug, display_name, state }]
-      - timestamp: ISO-8601
-    """
+async def get_simulation_snapshot(request: Request) -> SimulationSnapshot:
+    """Read an attached dashboard. Price and profit fields use dollars."""
+    dashboard = dashboard_for(request)
+    if dashboard is None:
+        return SimulationSnapshot.from_dashboard_data({}, "idle")
     try:
-        # Prefer mapped dashboard snapshot when available; otherwise idle default
-        raw = dashboard_service.get_simulation_snapshot() if dashboard_service else {}
-        return SimulationSnapshot.from_dashboard_data(raw, _current_status())
-    except Exception as e:
-        # Structured 500
-        raise HTTPException(status_code=500, detail=f"Failed to fetch snapshot: {e}")
+        raw = dashboard.get_simulation_snapshot()
+        status: SimStatus = (
+            "running"
+            if dashboard.is_running
+            else ("stopped" if raw.get("start_time") else "idle")
+        )
+        return SimulationSnapshot.from_dashboard_data(raw, status)
+    except Exception as exc:
+        logger.exception("Cannot read the simulation dashboard")
+        raise HTTPException(
+            status_code=503, detail="Simulation snapshot unavailable"
+        ) from exc
 
 
 @router.get("/api/v1/simulation/events", response_model=RecentEventsResponse)
 async def get_recent_events(
-    event_type: Optional[str] = Query(None, description="sales|commands"),
+    request: Request,
+    event_type: Optional[Literal["sales", "commands"]] = Query(None),
     limit: int = Query(20, ge=1, le=100),
-    since_tick: Optional[int] = Query(None),
-):
+    since_tick: Optional[int] = Query(None, ge=0),
+) -> RecentEventsResponse:
+    """Return recorded activity. Report unavailable history separately from an empty day."""
+    dashboard = dashboard_for(request)
     try:
-        if not dashboard_service:
-            events = []
-        else:
-            events = dashboard_service.get_recent_events(
+        events = (
+            []
+            if dashboard is None
+            else dashboard.get_recent_events(
                 event_type=event_type, limit=limit, since_tick=since_tick
             )
-    except Exception:
-        events = []
-    resp = {
-        "events": events,
-        "event_type": event_type,
-        "limit": limit,
-        "total_returned": len(events),
-        "timestamp": _now_iso(),
-        "filtered": since_tick is not None,
-    }
-    if since_tick is not None:
-        resp["since_tick"] = since_tick
-    return resp
+        )
+    except Exception as exc:
+        logger.exception("Cannot read the simulation event history")
+        raise HTTPException(
+            status_code=503, detail="Simulation event history unavailable"
+        ) from exc
+    return RecentEventsResponse(
+        events=events,
+        event_type=event_type,
+        limit=limit,
+        total_returned=len(events),
+        timestamp=datetime.now(timezone.utc),
+        filtered=event_type is not None or since_tick is not None,
+        since_tick=since_tick,
+    )
 
 
 @router.websocket("/ws/realtime")

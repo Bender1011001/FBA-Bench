@@ -6,6 +6,8 @@ across all system components for scientific reproducibility.
 """
 
 import logging
+import math
+from copy import deepcopy
 import threading
 import time
 from contextlib import contextmanager
@@ -108,6 +110,8 @@ class PerformanceMetrics:
 
     def add_operation(self, overhead_ms: float):
         """Add an operation to the metrics."""
+        if not math.isfinite(overhead_ms) or overhead_ms < 0:
+            raise ValueError("Use a finite, nonnegative overhead in milliseconds.")
         self.total_operations += 1
         self.determinism_overhead_ms += overhead_ms
 
@@ -258,19 +262,21 @@ class SimulationModeController:
             initial_config: Custom initial configuration
         """
         self._current_mode = initial_mode
-        self._current_config = initial_config or self._get_default_config(initial_mode)
+        self._current_config = deepcopy(
+            initial_config or self._get_default_config(initial_mode)
+        )
         self._mode_history: List[Tuple[datetime, SimulationMode]] = []
         self._performance_metrics = PerformanceMetrics(mode=initial_mode)
 
         # Component registry
-        self._component_registry = ComponentRegistry()
+        self._component_registry: ComponentRegistry[Any] = ComponentRegistry()
 
         # Thread safety
         self._lock = threading.RLock()
 
         # State tracking
-        self._mode_start_time = time.time()
-        self._validation_enabled = True
+        self._mode_start_time = time.monotonic()
+        self._validation_enabled = self._current_config.enable_validation
 
         logger.info(
             f"SimulationModeController initialized in {initial_mode.value} mode"
@@ -289,13 +295,13 @@ class SimulationModeController:
         Returns:
             Result of the mode transition
         """
-        start_time = time.time()
+        start_time = time.monotonic()
 
         with self._lock:
             previous_mode = self._current_mode
 
             # Use provided config or default
-            new_config = config or self._get_default_config(mode)
+            new_config = deepcopy(config or self._get_default_config(mode))
 
             # Validate configuration
             config_issues = new_config.validate()
@@ -324,13 +330,14 @@ class SimulationModeController:
                 # Update internal state
                 self._current_mode = mode
                 self._current_config = new_config
+                self._validation_enabled = new_config.enable_validation
                 self._mode_history.append((datetime.now(timezone.utc), mode))
-                self._mode_start_time = time.time()
+                self._mode_start_time = time.monotonic()
 
                 # Reset performance metrics for new mode
                 self._performance_metrics = PerformanceMetrics(mode=mode)
 
-                transition_time = (time.time() - start_time) * 1000
+                transition_time = (time.monotonic() - start_time) * 1000
 
                 # Check for any failures
                 all_results = {**core_results, **component_results}
@@ -365,7 +372,7 @@ class SimulationModeController:
                     success=False,
                     previous_mode=previous_mode,
                     new_mode=mode,
-                    transition_time_ms=(time.time() - start_time) * 1000,
+                    transition_time_ms=(time.monotonic() - start_time) * 1000,
                     issues=[f"Transition error: {e}"],
                 )
 
@@ -389,17 +396,23 @@ class SimulationModeController:
             Comprehensive status information
         """
         with self._lock:
-            uptime = time.time() - self._mode_start_time
+            uptime = time.monotonic() - self._mode_start_time
 
             return {
                 "current_mode": self._current_mode.value,
-                "configuration": asdict(self._current_config),
+                "configuration": {
+                    **asdict(self._current_config),
+                    "mode": self._current_config.mode.value,
+                },
                 "uptime_seconds": uptime,
                 "mode_history": [
                     {"timestamp": ts.isoformat(), "mode": mode.value}
                     for ts, mode in self._mode_history[-10:]  # Last 10 transitions
                 ],
-                "performance_metrics": asdict(self._performance_metrics),
+                "performance_metrics": {
+                    **asdict(self._performance_metrics),
+                    "mode": self._performance_metrics.mode.value,
+                },
                 "registered_components": list(
                     self._component_registry.get_components().keys()
                 ),
@@ -420,31 +433,24 @@ class SimulationModeController:
         result = self.set_mode(new_mode)
         return result.success
 
-    def monitor_determinism_overhead(self) -> Dict[str, float]:
-        """
-        Monitor performance overhead of determinism features.
+    def monitor_determinism_overhead(self) -> Dict[str, Any]:
+        """Compare the sum of recorded operation costs with elapsed mode time.
 
-        Returns:
-            Performance overhead metrics
+        Concurrent operations can overlap, so the percentage can exceed 100.
         """
-        if not self._current_config.monitor_determinism_overhead:
-            return {"monitoring_disabled": True}
-
         with self._lock:
-            base_metrics = asdict(self._performance_metrics)
-
-            # Add computed metrics
-            avg_overhead = self._performance_metrics.determinism_overhead_ms / max(
-                self._performance_metrics.total_operations, 1
-            )
-
+            if not self._current_config.monitor_determinism_overhead:
+                return {"monitoring_disabled": True}
+            stats = self._performance_metrics
+            uptime = max(0.0, time.monotonic() - self._mode_start_time)
+            total = stats.determinism_overhead_ms
             return {
-                **base_metrics,
-                "average_overhead_per_operation_ms": avg_overhead,
-                "overhead_percentage": (
-                    (avg_overhead / max(uptime * 1000, 1)) * 100 if uptime > 0 else 0
-                ),
-                "uptime_seconds": time.time() - self._mode_start_time,
+                **asdict(stats),
+                "mode": stats.mode.value,
+                "average_overhead_per_operation_ms": total
+                / max(stats.total_operations, 1),
+                "overhead_percentage": total / (uptime * 1000) * 100 if uptime else 0.0,
+                "uptime_seconds": uptime,
             }
 
     def _apply_mode_to_core_systems(
@@ -543,8 +549,9 @@ class SimulationModeController:
 
     def add_performance_measurement(self, operation_overhead_ms: float):
         """Add a performance measurement for determinism overhead."""
-        if self._current_config.monitor_determinism_overhead:
-            self._performance_metrics.add_operation(operation_overhead_ms)
+        with self._lock:
+            if self._current_config.monitor_determinism_overhead:
+                self._performance_metrics.add_operation(operation_overhead_ms)
 
     @contextmanager
     def temporary_mode(
@@ -587,8 +594,9 @@ class SimulationModeController:
 
     def enable_validation(self, enabled: bool = True):
         """Enable or disable validation features."""
-        self._validation_enabled = enabled
-        self._current_config.enable_validation = enabled
+        with self._lock:
+            self._validation_enabled = enabled
+            self._current_config.enable_validation = enabled
         logger.info(f"Validation: {'enabled' if enabled else 'disabled'}")
 
     def get_transition_history(self) -> List[Dict[str, Any]]:
@@ -636,7 +644,7 @@ class SimulationModeController:
             return {
                 "status": "healthy",
                 "current_mode": self._current_mode.value,
-                "uptime_seconds": time.time() - self._mode_start_time,
+                "uptime_seconds": time.monotonic() - self._mode_start_time,
                 "total_transitions": len(self._mode_history),
                 "component_count": len(components),
                 "component_health": component_health,

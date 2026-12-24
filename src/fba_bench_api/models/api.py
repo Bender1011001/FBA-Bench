@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # ---- Realtime / Simulation Snapshot ----
 
@@ -15,7 +15,7 @@ class AgentSnapshot(BaseModel):
     display_name: str = Field(..., description="Human friendly name")
     state: str = Field(..., description="Agent state string")
     last_reasoning: Optional[str] = Field(
-        None, description="Last chain-of-thought reasoning"
+        None, description="Last recorded decision summary"
     )
     last_tool_calls: List[Dict[str, Any]] = Field(
         default_factory=list, description="Recent tool uses"
@@ -30,20 +30,20 @@ class AgentSnapshot(BaseModel):
         default_factory=list, description="Recent relevant events"
     )
 
-    class Config:
-        extra = "ignore"
+    model_config = ConfigDict(extra="ignore")
 
 
 class KpiSnapshot(BaseModel):
-    revenue: float = Field(..., ge=0.0, description="Total revenue (float)")
-    profit: float = Field(..., description="Total profit (float)")
+    revenue: float = Field(..., ge=0.0, description="Total sales revenue in dollars")
+    profit: float = Field(..., description="Profit from sales in dollars")
     units_sold: int = Field(..., ge=0, description="Total units sold")
 
     @classmethod
     def from_financials(cls, fin: Dict[str, Any]) -> "KpiSnapshot":
+        """The dashboard records integer cents. The HTTP contract uses dollars."""
         return cls(
-            revenue=float(fin.get("total_revenue", 0.0) or 0.0),
-            profit=float(fin.get("total_profit", 0.0) or 0.0),
+            revenue=float(fin.get("total_revenue") or 0) / 100,
+            profit=float(fin.get("total_profit") or 0) / 100,
             units_sold=int(fin.get("total_units_sold", 0) or 0),
         )
 
@@ -56,8 +56,7 @@ class CompetitorSnapshot(BaseModel):
     inventory: int = 0
     is_out_of_stock: bool = False
 
-    class Config:
-        extra = "ignore"
+    model_config = ConfigDict(extra="ignore")
 
 
 class SimulationSnapshot(BaseModel):
@@ -72,7 +71,7 @@ class SimulationSnapshot(BaseModel):
 
     @classmethod
     def from_dashboard_data(
-        cls, raw: Dict[str, Any], status: str
+        cls, raw: Dict[str, Any], status: SimStatus
     ) -> "SimulationSnapshot":
         if not raw:
             return cls._default(status)
@@ -86,11 +85,15 @@ class SimulationSnapshot(BaseModel):
         agents_list = []
 
         # Normalize dict vs list input
-        items = []
+        items: list[tuple[str, Any]] = []
         if isinstance(agents_raw, dict):
             items = [(slug, meta) for slug, meta in agents_raw.items()]
         elif isinstance(agents_raw, list):
-            items = [(str(a.get("slug", "agent")), a) for a in agents_raw]
+            items = [
+                (str(a.get("slug", "agent")), a)
+                for a in agents_raw
+                if isinstance(a, dict)
+            ]
 
         for slug, meta in items:
             if not isinstance(meta, dict):
@@ -100,7 +103,7 @@ class SimulationSnapshot(BaseModel):
                     slug=str(slug),
                     display_name=str(meta.get("display_name", slug)),
                     state=str(meta.get("state", "unknown")),
-                    last_reasoning=str(meta.get("last_reasoning", "")),
+                    last_reasoning=meta.get("last_reasoning"),
                     last_tool_calls=meta.get("last_tool_calls", []),
                     llm_usage=meta.get("llm_usage", {}),
                     financials=meta.get("financials", {}),
@@ -134,9 +137,7 @@ class SimulationSnapshot(BaseModel):
         )
 
     @classmethod
-    def _default(cls, status: str = "idle") -> "SimulationSnapshot":
-        from datetime import datetime, timezone
-
+    def _default(cls, status: SimStatus = "idle") -> "SimulationSnapshot":
         return cls(
             status=status,
             tick=0,

@@ -23,11 +23,12 @@ def probe() -> dict[str, object]:
     ]
     import benchmarking.validators as validators
     import fba_bench_api.main as api
+    import fba_bench_api.api.routes.templates as templates
     import fba_bench_core.benchmarking as compatibility
     import fba_bench_core.simulation_orchestrator as simulation
     import services.dashboard_api_service as dashboard
 
-    modules = (validators, api, compatibility, simulation, dashboard)
+    modules = (validators, api, compatibility, simulation, dashboard, templates)
     for module in modules:
         if not Path(module.__file__).resolve().is_relative_to(root):
             raise RuntimeError(f"{module.__name__} was imported outside this wheel")
@@ -39,12 +40,23 @@ def probe() -> dict[str, object]:
     )
     if not result.overall_reproducible:
         raise RuntimeError("An identical sales record failed validation")
+    examples = templates.example_templates().templates
+    if {item.name for item in examples} != {"t2-fixed.yaml", "t2-seller.yaml"}:
+        raise RuntimeError("Missing public T2 market templates in the wheel")
+    operations = [
+        (method, route.path)
+        for route in api.app.routes
+        for method in getattr(route, "methods", ())
+    ]
+    if len(operations) != len(set(operations)):
+        raise RuntimeError("Duplicate HTTP route in the wheel")
     count = len(api.app.routes)
     if not count or len(api.get_app().routes) != count:
         raise RuntimeError("The ASGI factory produced inconsistent route counts")
     return {
         "imports": [m.__name__ for m in modules],
         "routes": count,
+        "examples": [item.name for item in examples],
         "validators": names,
     }
 

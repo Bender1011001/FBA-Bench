@@ -611,7 +611,6 @@ def create_app() -> FastAPI:
     # Mount Benchmarks router with normalized prefix
     app.include_router(benchmarks_routes.router, prefix="/api/v1")
     app.include_router(templates_routes.router, prefix="/api/v1")
-    app.include_router(templates_routes.router, prefix="/api/v1", tags=["Templates"])
     # War Games API - connects React frontend to simulation engine
     app.include_router(wargames_routes.router)
     # Mount ClearML stack routes only in non-protected environments (isolation)
