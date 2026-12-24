@@ -1,0 +1,31 @@
+# FBA-Bench Studio
+
+Extract the whole folder. Studio needs Python 3.10 or newer and a browser. It runs offline without installing packages. All three pricing strategies use fixed rules.
+
+On Windows, double-click `FBA-Studio.cmd`. Or open a terminal here and run
+
+```sh
+python scripts/studio.py --open
+```
+
+Leave the terminal open while Studio is running. Stop with Ctrl+C. If the default port is busy, use `python scripts/studio.py --port 0 --open`.
+
+## First comparison
+
+1. Choose **New run** in the opening example.
+2. Change **Price adjustment** to **+5%** and select **Compare with the current run**.
+3. Choose **Run simulation**. Check that A fills 540 orders and B fills 951 against the same 1,706 offers.
+4. Select **32 seeds** to repeat the comparison under other customer draws. Choose **Open pair** to inspect the daily stock and cash tables.
+
+Use **Export** to keep replay JSON, run settings or a CSV. Saved runs stay in this browser. Closing cash reflects sales and purchases. It does not account for all business costs.
+
+## Reproduce the examples
+
+```sh
+python scripts/studio.py --check --json
+python scripts/studio_trials.py --check
+```
+
+The first command verifies nine replays. The second checks 64 pairs across two studies.
+
+[Offline guide](docs/STARTUP.md) · [Online Studio](https://fbabench.com/studio/) · [Full repository](https://github.com/Bender1011001/FBA-Bench) · [Non-commercial license](LICENSE)

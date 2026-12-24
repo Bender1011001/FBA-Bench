@@ -34,6 +34,10 @@ Each pytest process uses a separate SQLite database in a temporary directory. Th
 
 If `aiohttp` is missing during collection, install the test group with `poetry install --with test`. A passing structural check does not verify the numerical correctness of a stored reference result.
 
+## Portable Studio
+
+`python -S generate_github_pages.py` builds `docs/FBA-Bench-Studio.zip` alongside the static site. Commit the rebuilt ZIP when its inputs change. The `--check` option compares every uncompressed byte with the [fixed input list](tools/portable_studio.py). The package includes the local assets, examples, launchers and license. Only the hosted app uses the browser Python worker.
+
 ## Browser engine
 
 [Studio](docs/STARTUP.md) starts from nine examples. A custom run on the published site loads [Pyodide in a Web Worker](https://pyodide.org/en/stable/usage/webworker.html). The first calculation checks both the run ID and the customer offers against the first example. Cancellation stops the worker. The local launcher uses the standard library directly and skips the runtime download.

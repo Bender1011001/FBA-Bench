@@ -953,7 +953,17 @@ td.peek {
   color: var(--muted);
   line-height: 1.65;
 }
+.foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+}
+.foot-links a {
+  text-decoration: none;
+}
 footer {
+  flex-wrap: wrap;
   padding: 22px 2px 34px;
   justify-content: space-between;
   gap: 10px;

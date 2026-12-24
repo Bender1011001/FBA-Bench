@@ -87,7 +87,7 @@ export function guide(local) {
     <h3>Offline use</h3>
     <p>From the project folder with Python 3.10 or newer, run</p>
     <div class="codebox"><code>python scripts/studio.py --open</code><button class="icon" id="copy" aria-label="Copy command">${icon("copy")}</button></div>
-    ${local ? "" : '<p><a href="https://github.com/Bender1011001/FBA-Bench/archive/refs/heads/main.zip" rel="noopener">Download source ZIP</a>. Extract it first. On Windows, double-click FBA-Studio.cmd.</p>'}
+    ${local ? "" : '<p><a href="../FBA-Bench-Studio.zip" download>Download Studio for offline use</a>. Extract the entire ZIP. On Windows, double-click FBA-Studio.cmd.</p>'}
     <p><a href="https://github.com/Bender1011001/FBA-Bench" target="_blank" rel="noopener">Open repository ↗</a> · <a href="https://fbabench.com/" target="_blank" rel="noopener">View pricing study ↗</a></p>
     <h3>Reading a replay</h3>
     <p>Select a metric, click the chart or use the day slider. Play advances one day per second at 1× speed. Use the arrow keys to step and the spacebar to pause. Open a product for its price decision and stock movements.</p>

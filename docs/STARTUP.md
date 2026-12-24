@@ -10,7 +10,7 @@ The first custom run loads about 6 MB of [Pyodide](https://pyodide.org/en/stable
 
 ## Run locally
 
-Download and extract the [source ZIP](https://github.com/Bender1011001/FBA-Bench/archive/refs/heads/main.zip). Use Python 3.10 or newer. On Windows, double-click `FBA-Studio.cmd`. From any terminal in the project directory, run
+Download and extract the [Studio ZIP](https://fbabench.com/FBA-Bench-Studio.zip). The [full source](https://github.com/Bender1011001/FBA-Bench) includes the optional development tools. Use Python 3.10 or newer. On Windows, double-click `FBA-Studio.cmd`. From any terminal in the project directory, run
 
 ```sh
 python scripts/studio.py --open

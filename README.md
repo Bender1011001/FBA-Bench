@@ -2,7 +2,7 @@
 
 FBA-Bench is an experimental e-commerce simulator for evaluating AI agents. Follow a seller’s orders, prices, inventory and cash, then change one assumption and replay the market.
 
-**[Explore Studio](https://fbabench.com/studio/)** · [Compare pricing rules](https://fbabench.com/studio/#compare) · [Run locally](docs/STARTUP.md) · [Pricing study](https://fbabench.com/)
+**[Explore Studio](https://fbabench.com/studio/)** · [Compare pricing rules](https://fbabench.com/studio/#compare) · [Download Studio](https://fbabench.com/FBA-Bench-Studio.zip) · [Local guide](docs/STARTUP.md) · [Pricing study](https://fbabench.com/)
 
 [![Studio compares order outcomes, daily cash movements and remaining stock for three products.](experiments/studio.png)](https://fbabench.com/studio/)
 
@@ -12,7 +12,7 @@ FBA-Bench is an experimental e-commerce simulator for evaluating AI agents. Foll
 
 Nine examples open immediately. Custom runs load Python in a browser worker on demand. Studio uses fixed decision rules. The archived AI evaluations are a separate dataset.
 
-For offline use, run the command below with Python 3.10 or newer. On Windows you can also double-click `FBA-Studio.cmd`.
+For offline use, extract the [Studio ZIP](https://fbabench.com/FBA-Bench-Studio.zip) or clone the full repository. With Python 3.10 or newer, double-click `FBA-Studio.cmd` on Windows or run this command from the extracted folder.
 
 ```sh
 python scripts/studio.py --open

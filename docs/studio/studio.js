@@ -634,6 +634,7 @@ async function start() {
     } catch {}
   };
   if (local) $("engine").textContent = "Local engine";
+  else $("offline").hidden = false;
   $("comparison-metric").innerHTML = Object.entries(metrics)
     .map(([k, v]) => `<option value="${k}">${v}</option>`)
     .join("");
