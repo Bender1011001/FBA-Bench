@@ -178,3 +178,61 @@ def test_cli_saves_replays_without_overwriting(monkeypatch, tmp_path, capsys):
     out.write_text("keep this replay")
     assert studio.main() == 1 and out.read_text() == "keep this replay"
     assert "--output" in json.loads(capsys.readouterr().err)["error"]
+
+
+def test_browser_bundle_runs_the_same_market_without_local_imports(tmp_path):
+    import subprocess
+    import sys
+
+    from tools.studio_browser import engine_sources
+
+    blob = (SITE / "engine.json").read_text(encoding="utf-8")
+    assert engine_sources().decode() == blob
+    modules = json.loads(blob)
+    assert set(modules) == {"run_t2_agentic_sim.py", "studio_model.py"}
+    assert "class ModelAgent" not in modules["run_t2_agentic_sim.py"]
+    for name, source in modules.items():
+        (tmp_path / name).write_text(source, encoding="utf-8")
+    cases = [
+        {},
+        {
+            "seed": 0,
+            "days": 90,
+            "scenario": "supply",
+            "market": "seller",
+            "stock_days": 14,
+        },
+        {
+            "seed": 2147483647,
+            "days": 7,
+            "cash": 100,
+            "scenario": "steady",
+            "stock_days": 0,
+            "adjustment": -15,
+        },
+    ]
+    check = (
+        "import sys, json, os; sys.path.insert(0, os.getcwd()); "
+        "from studio_model import simulate; "
+        "print(json.dumps([simulate(settings) for settings in json.load(sys.stdin)]))"
+    )
+    output = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", check],
+        input=json.dumps(cases),
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=tmp_path,
+        timeout=30,
+    )
+    assert json.loads(output.stdout) == [simulate(c) for c in cases]
+
+
+def test_guide_changes_the_adjustment_and_keeps_the_same_customers():
+    original = simulate({})
+    changed = simulate({"adjustment": 5})
+    assert changed["offers_id"] == original["offers_id"]
+    before, after = (r["days"][-1] for r in [original, changed])
+    assert before["offers"] == after["offers"] == 1706
+    assert (before["filled"], after["filled"]) == (951, 540)
+    assert (before["cash"], after["cash"]) == (3059740, 2178848)

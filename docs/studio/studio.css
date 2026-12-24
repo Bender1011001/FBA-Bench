@@ -1204,18 +1204,109 @@ form input[type="number"] {
 .fields label {
   min-width: 0;
 }
-.context {
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: var(--pale);
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--text);
-  margin-top: 20px;
+#run-options {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
 }
-.context button {
+.run-intro {
   display: flex;
-  margin-top: 7px;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 13px;
+}
+.run-intro button {
+  font-size: inherit;
+}
+.run-intro button:disabled {
+  color: var(--muted);
+  opacity: 0.8;
+}
+.compare-choice {
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.compare-choice:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.compare-choice input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+.changes {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 14px 24px;
+  gap: 10px 28px;
+  background: var(--panel);
+  border-top: 1px solid var(--subline);
+  font-size: 13px;
+}
+.changes div,
+.changes dd,
+.changes dd span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.changes dt {
+  color: var(--muted);
+}
+.changes dd {
+  margin: 0;
+  gap: 16px;
+}
+.changes dd span::before {
+  content: "A";
+  color: var(--leaf);
+  background: var(--tint);
+  display: inline-grid;
+  place-items: center;
+  border-radius: 5px;
+  width: 20px;
+  height: 20px;
+  font-weight: 650;
+  font-size: 11px;
+}
+.changes dd span + span::before {
+  content: "B";
+  color: var(--rust);
+  background: var(--peach);
+}
+@media (max-width: 580px) {
+  .changes {
+    padding: 12px 14px;
+    display: grid;
+    gap: 8px;
+  }
+  .changes div {
+    display: grid;
+    gap: 2px;
+  }
+  .changes dd {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .changes dd span {
+    flex-wrap: nowrap;
+    align-items: baseline;
+  }
+  .changes dd span::before {
+    flex: none;
+  }
 }
 #adjustment-value {
   float: right;
@@ -1233,13 +1324,30 @@ label.slider input {
 #parameters {
   margin-left: 8px;
 }
-form .buttons {
+#body #run-note {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin: 0;
+}
+#body #run-note[aria-busy="true"] {
+  color: var(--leaf);
+  font-weight: 600;
+}
+.run-footer .buttons {
+  margin-top: 10px;
+}
+.run-footer {
   position: sticky;
   bottom: -25px;
   background: var(--panel);
   padding: 14px 0 18px;
   margin-bottom: -25px;
   border-top: 1px solid var(--line);
+}
+@media (max-height: 580px) {
+  .run-footer {
+    position: static;
+  }
 }
 #notice {
   position: fixed;
@@ -1807,7 +1915,7 @@ form .buttons {
   #body {
     padding: 16px 18px 20px;
   }
-  form .buttons {
+  .run-footer {
     bottom: -20px;
     margin-bottom: -20px;
     padding-block: 11px;

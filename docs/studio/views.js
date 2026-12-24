@@ -19,44 +19,41 @@ const options = (obj, selected) =>
     .map(([k, v]) => `<option value="${k}" ${selected === k ? "selected" : ""}>${v}</option>`)
     .join("");
 
-export function setupPanel(r, local, book) {
-  const c = local
-    ? r.config
-    : { ...book.defaults, scenario: r.config.scenario, policy: r.config.policy };
+export function setupPanel(r, book) {
+  const c = r.config;
   const number = (key, title, help) => {
     const [min, max] = book.limits[key];
     return `<label>${title}<input name="${key}" type="number" value="${c[key]}" min="${min}" max="${max}" step="1" required><small>${help}</small></label>`;
   };
   return `<form id="run-form">
-    <p>${
-      local
-        ? "Run the T2 engine on this computer. Rules set the prices and order stock. No model service is involved."
-        : "Choose from nine recorded T2 runs. Each policy faces the same customer offers within a scenario."
-    }</p>
+    <fieldset id="run-options" aria-label="Market settings">
+    <div class="run-intro"><span>Start with run <b>${r.id.slice(0, 6)}</b></span>
+    <button type="button" class="link" id="example">Use example settings</button></div>
     <label>Market scenario<select name="scenario">${options(scenarios, c.scenario)}</select></label>
     <p id="scenario-note" class="hint"></p>
     <label>Pricing policy<select name="policy">${options(policies, c.policy)}</select></label>
     <p id="policy-note" class="hint"></p>
-    ${
-      local
-        ? `<div class="fields">
+    <div class="fields">
       ${number("days", "Days", "7–90 trading days")}
       ${number("seed", "Random seed", "0–2,147,483,647")}
       ${number("cash", "Opening cash ($)", "$100–$1,000,000")}
       ${number("stock_days", "Stock target (days)", "0–14. Use 0 to disable restocking.")}
-      </div>
-      <label>Customer budgets<select name="market">${options(bases, c.market)}</select></label>
-      <p class="hint" id="basis-note"></p>
-      <label class="slider">Price adjustment <output id="adjustment-value"></output><input type="range" name="adjustment" min="-15" max="15" value="${c.adjustment}"></label>
-      <p class="hint">Add up to 15 percentage points to the policy or subtract up to 15.</p>`
-        : `<div class="context">Fixed market · 30 days · Seed 42<br>$10,000 opening cash · Six days of target stock
-        <button class="link" type="button" data-help>How to run custom settings ${icon("right")}</button></div>`
-    }
+    </div>
+    <label>Customer budgets<select name="market">${options(bases, c.market)}</select></label>
+    <p class="hint" id="basis-note"></p>
+    <label class="slider">Price adjustment <output id="adjustment-value"></output><input type="range" name="adjustment" min="-15" max="15" value="${c.adjustment}"></label>
+    <p class="hint">Add up to 15 percentage points to the policy or subtract up to 15.</p>
+    <label class="compare-choice"><input id="compare-new" type="checkbox">Compare with the current run</label>
+    </fieldset>
+    <div class="run-footer">
+    <p id="run-note" aria-live="polite"></p>
     <p id="form-error" role="alert" hidden></p>
     <div class="buttons"><button class="btn" type="button" id="cancel">Cancel</button>
-      <button class="btn primary" type="submit">${icon("play")}${local ? "Run simulation" : "Open replay"}</button></div>
+    <button class="btn primary" type="submit"></button></div>
+    </div>
   </form>`;
 }
+
 export function setupHelp(form) {
   const query = (key) => form.elements.namedItem(key).value;
   form.querySelector("#scenario-note").textContent = {
@@ -84,12 +81,11 @@ export function setupHelp(form) {
 
 export function guide(local) {
   return `<p>Studio uses the T2 market from FBA-Bench. Three simulated products receive one- or two-unit orders each day. The seller requests every order. A sale needs enough stock and a price within the customer’s budget.</p>
-    <h3>${local ? "Your local engine" : "Run your own simulation"}</h3>
-    <p>${
-      local
-        ? "Select New run to change prices, inventory and demand. Simulations finish before playback, so pausing or jumping to a day never changes the result."
-        : "This site replays nine recorded simulations. For custom settings, download FBA-Bench and run this command from the project folder using Python 3.10 or newer."
-    }</p>
+    <h3>Try a different price</h3>
+    <p>Open New run, change the price adjustment and select Compare with the current run. The new settings appear as run A. With a fixed market, the same scenario, seed and duration produce the same customer offers.</p>
+    ${local ? "<p>The local server runs the market with Python on this computer. Simulations finish before playback. Pausing or moving to a day never changes the result.</p>" : '<p>The nine published examples need no Python download. A custom run loads <a href="https://pyodide.org/en/stable/usage/webworker.html" target="_blank" rel="noopener">Pyodide</a> from jsDelivr (about 6 MB the first time) and runs the same Python code in a browser worker. Studio sends no simulation settings to a server.</p>'}
+    <h3>Offline use</h3>
+    <p>From the project folder with Python 3.10 or newer, run</p>
     <div class="codebox"><code>python scripts/studio.py --open</code><button class="icon" id="copy" aria-label="Copy command">${icon("copy")}</button></div>
     ${local ? "" : '<p><a href="https://github.com/Bender1011001/FBA-Bench/archive/refs/heads/main.zip" rel="noopener">Download source ZIP</a>. Extract it first. On Windows, double-click FBA-Studio.cmd.</p>'}
     <p><a href="https://github.com/Bender1011001/FBA-Bench" target="_blank" rel="noopener">Open repository ↗</a> · <a href="https://fbabench.com/" target="_blank" rel="noopener">View pricing study ↗</a></p>
@@ -125,15 +121,31 @@ export function activityPanel(book, r) {
     })
     .join("")}</div>`;
 }
+function differences(a, b) {
+  const changes = [
+    ["scenario", "Scenario", (v) => scenarios[v]],
+    ["policy", "Pricing", (v) => policies[v]],
+    ["market", "Budgets", (v) => bases[v]],
+    ["adjustment", "Price adjustment", (v) => signed(v, count) + "%"],
+    ["stock_days", "Stock target", (v) => (v === 0 ? "Off" : v + (v === 1 ? " day" : " days"))],
+    ["cash", "Opening cash", (v) => money(v * 100)],
+    ["seed", "Seed", String],
+    ["days", "Duration", (v) => v + " days"],
+  ].filter(([key]) => a[key] !== b[key]);
+  if (!changes.length) return '<p class="fine">These runs have the same settings.</p>';
+  return `<dl class="changes" aria-label="Settings that differ">${changes.map(([k, title, display]) => `<div><dt>${title}</dt><dd><span>${display(a[k])}</span><span>${display(b[k])}</span></dd></div>`).join("")}</dl>`;
+}
 export function comparison(a, b, days) {
   const x = now(a, days),
     y = now(b, days);
   const row = (title, l, r, type = "stock") => {
     const diff =
-      type === "fill" ? signed(l - r, (v) => v.toFixed(1)) + " pp" : signed(l - r, (n) => fmt(type, n));
+      type === "fill"
+        ? signed(l - r, (v) => v.toFixed(1)) + " pp"
+        : signed(l - r, (n) => fmt(type, n));
     return `<tr><th>${title}</th><td>${fmt(type, l)}</td><td>${fmt(type, r)}</td><td>${diff}</td></tr>`;
   };
-  return `<table><thead><tr><th>Through day ${days}</th><th>Run A</th><th>Run B</th><th>A − B</th></tr></thead>
+  return `${differences(a.config, b.config)}<table><thead><tr><th>Through day ${days}</th><th>Run A</th><th>Run B</th><th>A − B</th></tr></thead>
     <tbody>${row("Cash balance", x.cash, y.cash, "cash")}
     ${row("Cash change", x.cash - a.config.cash * 100, y.cash - b.config.cash * 100, "cash")}
     ${row("Revenue", x.revenue, y.revenue, "revenue")}

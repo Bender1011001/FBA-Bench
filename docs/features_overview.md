@@ -57,5 +57,5 @@ See: `docs/benchmark_philosophy.md`
 ## Store simulation and replay
 
 - [Studio](STARTUP.md) runs the T2 market locally. Inspect a day, compare pricing rules or export the replay.
-- The [published interface](https://fbabench.com/studio/) replays nine recorded simulations. It can also load a Studio JSON file from your browser.
+- The [published interface](https://fbabench.com/studio/) includes nine example runs. Change the price or stock target to calculate a new result in the browser. Import and export replays in JSON.
 - The [run monitor](https://fbabench.com/monitor.html) shows the available model records separately.

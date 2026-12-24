@@ -23,7 +23,7 @@ This is a high-level map of the repository for readers who want to understand wh
 ## UI / Visualization
 
 - `scripts/studio.py` starts a local browser interface. `scripts/studio_model.py` drives the T2 market and reconciles the daily records.
-- `docs/studio/` contains the interface, chart renderer, validation and generated replays. See [Studio](STARTUP.md).
+- `docs/studio/` contains the interface, chart renderer and generated replays. `tools/studio_browser.py` packages the Python market for the [browser worker](../DEV_SETUP.md#browser-engine).
 
 ## Documentation and offline studies
 

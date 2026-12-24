@@ -19,7 +19,8 @@ For the full suite use Python 3.12, Poetry 2.4.1 and the [development setup](DEV
 - `src/fba_bench_core` contains the simulation clock. `src/fba_bench_api` serves FastAPI.
 - `scripts/run_t2_agentic_sim.py` contains a separate market model. Record which runner produced each result.
 - `experiments/` contains the offline controls. `tests/` covers unit, contract and integration behavior.
-- `config/`, `configs/` and `src/scenarios/` contain settings and scenarios. `python scripts/studio.py --check --json` verifies the nine replays in `docs/studio/`. See the [Studio guide](docs/STARTUP.md). `alembic/` holds migrations.
+- `config/`, `configs/` and `src/scenarios/` contain settings. `alembic/` holds migrations.
+- `python scripts/studio.py --check --json` verifies the nine replays. `python generate_github_pages.py --check --json` also verifies the generated browser sources. See [Studio](docs/STARTUP.md) and the [build instructions](DEV_SETUP.md#browser-engine).
 - Leave `golden_masters/` unchanged. `scripts/verify_golden_masters.py` checks file structure only.
 
 ## Conventions

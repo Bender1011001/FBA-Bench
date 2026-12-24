@@ -17,6 +17,7 @@ from typing import Optional
 from scripts.studio_model import samples as studio_samples
 from tools import build_live_leaderboard as publisher
 from tools.render_study import render
+from tools.studio_browser import engine_sources
 
 
 ROOT_DIR = Path(__file__).parent
@@ -26,6 +27,7 @@ INDEX_PATH = DOCS_DIR / "index.html"
 DOCS_HTML_PATH = DOCS_DIR / "docs" / "index.html"
 CONTACT_PATH = DOCS_DIR / "contact.html"
 
+STUDIO_ENGINE = DOCS_DIR / "studio" / "engine.json"
 STUDIO_RUNS = DOCS_DIR / "studio" / "samples.json"
 DEFAULT_SITE_URL = "https://fbabench.com"
 
@@ -208,7 +210,9 @@ def write_api_snapshots() -> None:
 
 def site_matches() -> bool:
     if (
-        not STUDIO_RUNS.is_file()
+        not STUDIO_ENGINE.is_file()
+        or STUDIO_ENGINE.read_bytes().replace(b"\r\n", b"\n") != engine_sources()
+        or not STUDIO_RUNS.is_file()
         or STUDIO_RUNS.read_bytes().replace(b"\r\n", b"\n") != studio_samples()
     ):
         return False
@@ -621,7 +625,7 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify the pricing page, Studio replays and derived JSON without writing files",
+        help="Verify the pricing page, Studio engine, replays and derived JSON without writing files",
     )
     parser.add_argument(
         "--json", action="store_true", help="Print a structured build summary"
@@ -632,7 +636,7 @@ def main() -> int:
         message = (
             "Study, Studio and snapshots match their inputs"
             if current
-            else "Stale study, replays or derived JSON. Run python generate_github_pages.py"
+            else "Stale study, engine, replays or derived JSON. Run python generate_github_pages.py"
         )
         print(json.dumps({"ok": current, "message": message}) if args.json else message)
         return 0 if current else 1
@@ -640,6 +644,7 @@ def main() -> int:
     write_api_snapshots()
     STUDIO_RUNS.parent.mkdir(parents=True, exist_ok=True)
     STUDIO_RUNS.write_bytes(studio_samples())
+    STUDIO_ENGINE.write_bytes(engine_sources())
     write_index_html()
     write_docs_html()
     write_contact_html()

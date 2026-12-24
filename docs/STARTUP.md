@@ -1,6 +1,12 @@
 # FBA-Bench Studio
 
-[Open the nine published replays](https://fbabench.com/studio/) or run your own shop on this computer. Studio uses the T2 order processor. It runs without a model account, a database or a build step.
+[Open Studio](https://fbabench.com/studio/) to simulate a shop with the T2 order processor. Nine examples open immediately. Custom runs use the same Python market code in the browser or on your computer. You do not need a model account, a database or a build step.
+
+## Try the browser version
+
+Choose **New run**, set **Price adjustment** to **+5%**, check **Compare with the current run** and select **Run simulation**. Run A uses the changed setting. Run B keeps the original. With the default seed and market, filled orders fall from 951 to 540 for the same 1,706 customer offers. The policy still responds to stock, so the final price can also change as inventory moves.
+
+The first custom run loads about 6 MB of [Pyodide](https://pyodide.org/en/stable/usage/webworker.html) from jsDelivr. A worker checks the default run and its customer offers before running your settings in the tab. Studio sends no settings or imported files to a simulation server. If the download is unavailable, **Use example settings** preserves the chosen scenario and policy. The local launcher works offline.
 
 ## Run locally
 
@@ -17,7 +23,7 @@ The browser opens at [127.0.0.1:8765](http://127.0.0.1:8765/). Press Ctrl+C in t
 1. Start on **Demand surge** with **Adaptive** pricing. Select **Revenue** or **Order fill rate** to change the chart. Use **Play**, the day slider or the arrow keys to inspect a morning’s stock and the day’s orders.
 2. Select **Day 6** in Market events. The item is selected after the day’s orders are drawn. Step to day 7 to see the first affected orders. Choose a product to see the selling price, stock purchases and unfilled orders.
 3. Open **Compare**. Run A and Run B have matching offer streams when the ordered lists of customer budgets, quantities, products and order IDs agree. A different stream changes the interpretation. For unequal durations the table stops at the shorter run.
-4. Use **New run** locally to change the market, seed, duration, cash, price adjustment or stock target. The hosted version lets you switch between recorded runs. **Export** saves the full replay, settings or daily CSV. Use **Run library** to reopen a replay, including a local run on the published site. The browser reads the file locally.
+4. Use **New run** to change the market, seed, duration, opening cash, price adjustment or stock target. **Export** saves a replay, settings or daily CSV. Use **Run library** to reopen a replay, including a local run on the published site. Imported data is checked for arithmetic consistency. Only a fresh simulation can confirm the result for those settings.
 
 ## What is measured
 

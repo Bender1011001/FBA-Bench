@@ -4,7 +4,7 @@ FBA-Bench simulates the decisions an e-commerce seller makes about prices and in
 
 ## Explore the simulator
 
-[Open Studio](https://fbabench.com/studio/) to inspect an order stream, see a stock purchase change the cash balance and compare pricing policies. Follow the [Studio guide](STARTUP.md) to run your own settings locally.
+[Open Studio](https://fbabench.com/studio/) to inspect an order stream, see a stock purchase change the cash balance and compare pricing policies. Follow the [Studio guide](STARTUP.md) to compare a price change in the browser or run the same market offline.
 
 ## Start with the pricing experiment
 

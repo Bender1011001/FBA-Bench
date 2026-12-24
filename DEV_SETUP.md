@@ -1,6 +1,6 @@
 # FBA-Bench development setup
 
-The [offline checks](README.md#reproduce-the-results-offline) and [Studio](docs/STARTUP.md) use only Python. Use the instructions below to work on the simulation and API.
+The [offline checks](README.md#reproduce-the-results-offline) and [local Studio launcher](docs/STARTUP.md) use the Python standard library. Studio opens in a browser. Use the instructions below to work on the simulator and API.
 
 ## Environment
 
@@ -23,12 +23,20 @@ Each pytest process uses a separate SQLite database in a temporary directory. Th
 | Ledger balances and concurrency | `poetry run python -m pytest tests/unit/test_ledger_integrity.py tests/repro/test_ledger_concurrency.py` |
 | In-memory worker communication and batching | `poetry run python -m pytest tests/unit/test_infrastructure_complete.py` |
 | Metrics and reproducibility reports | `poetry run python -m pytest tests/unit/test_statistical_validator.py tests/unit/test_reproducibility_reports.py` |
-| Studio, cash reconciliation and the local HTTP server | `poetry run python -m pytest tests/unit/test_studio.py` |
-| Dashboard snapshots and delivery | `poetry run python -m pytest tests/unit/test_eventbus_delivery.py tests/unit/test_dashboard_snapshots.py` |
+| Studio, browser sources and local HTTP server | `poetry run python -m pytest tests/unit/test_studio.py` |
+| Chart math, imports and browser worker lifecycle | `node --test tests/studio/*.mjs` with Node 22+ |
+| Dashboard snapshots and delivery | `poetry run python -m pytest tests/unit/test_eventbus_delivery.py tests/unit/test_dashboard_snapshots.py tests/unit/api/test_market_snapshot.py` |
+| Exact event replay and elapsed time | `poetry run python -m pytest tests/unit/test_snapshot_replay.py tests/unit/test_mode_measurements.py` |
 | Distribution imports | `poetry build -f wheel` followed by `poetry run python -I scripts/check_distribution.py --json` |
 | Saved reference folder structure | `poetry run python scripts/verify_golden_masters.py` |
 
 If `aiohttp` is missing during collection, install the test group with `poetry install --with test`. A passing structural check does not verify the numerical correctness of a stored reference result.
+
+## Browser engine
+
+[Studio](docs/STARTUP.md) starts from nine examples. A custom run on the published site loads [Pyodide in a Web Worker](https://pyodide.org/en/stable/usage/webworker.html). The first calculation checks both the run ID and the customer offers against the first example. Cancellation stops the worker. The local launcher uses the standard library directly and skips the runtime download.
+
+Edit the market in `scripts/run_t2_agentic_sim.py` or the decision rules in `scripts/studio_model.py`. Then run `python generate_github_pages.py`. The [packager](tools/studio_browser.py) extracts the code through `MarketSim` and `simulate` into `docs/studio/engine.json`. The test suite compares those sources with native Python in an isolated directory. Keep the generated file and replays in sync with the Python sources.
 
 ## Broader checks
 

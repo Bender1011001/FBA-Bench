@@ -48,7 +48,7 @@ const runs = () => [...custom.map((entry) => entry.run), ...book.runs];
 const find = (id) => runs().find((r) => r.id === id);
 const source = (r) => {
   const record = custom.find((entry) => entry.run.id === r.id);
-  return record ? (record.imported ? "Imported" : "Local") : "Published";
+  return record ? (record.imported ? "Imported" : local ? "Local" : "Browser") : "Published";
 };
 const partner = (r) =>
   runs().find((s) => s.id !== r.id && s.offers_id === r.offers_id && s.config.policy === "match") ||
@@ -137,50 +137,120 @@ function close() {
 function showGuide() {
   openDialog("Studio guide", guide(local));
 }
+async function localSimulation(settings, signal) {
+  const response = await fetch("/api/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(settings),
+    signal,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Run failed. Check the local server.");
+  return result;
+}
+
+let readyInBrowser = false;
 function setup() {
-  openDialog(local ? "New simulation" : "Choose a replay", setupPanel(run, local, book));
+  const original = run;
+  openDialog("New simulation", setupPanel(original, book));
   const form = $("run-form");
-  setupHelp(form);
-  form.oninput = () => setupHelp(form);
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const submit = form.querySelector('[type="submit"]');
+  const options = $("run-options");
+  const compare = $("compare-new");
+  const note = $("run-note");
+  const submit = form.querySelector('[type="submit"]');
+  const error = $("form-error");
+  const controller = new AbortController();
+  $("dialog").addEventListener("close", () => controller.abort(), { once: true });
+  const progress = (message) => {
+    note.textContent = message;
+  };
+  function settings() {
     const fields = Object.fromEntries(new FormData(form));
-    const error = $("form-error");
+    for (const key of Object.keys(book.limits)) fields[key] = Number(fields[key]);
+    return fields;
+  }
+  const example = (cfg) => !local && book.runs.find((r) => equalRecord(r.config, cfg));
+  function update() {
+    setupHelp(form);
+    const config = settings();
+    const published = example(config);
+    compare.disabled = equalRecord(config, original.config);
+    $("example").disabled = book.runs.some((r) => equalRecord(r.config, config));
     error.hidden = true;
-    submit.disabled = true;
+    submit.innerHTML = icon("play") + (published ? "Open example" : "Run simulation");
+    progress(
+      local
+        ? "Runs on this computer with the local T2 engine."
+        : published
+          ? "Published settings · Opens instantly, no Python download."
+          : readyInBrowser
+            ? "Runs in this tab. Settings stay in your browser."
+            : "Custom runs use Python in this tab. The first run downloads about 6 MB from jsDelivr."
+    );
+  }
+  compare.checked = view === "compare";
+  $("example").onclick = () => {
+    for (const [key, value] of Object.entries(book.defaults)) {
+      if (key !== "scenario" && key !== "policy") form.elements.namedItem(key).value = value;
+    }
+    update();
+  };
+  form.oninput = update;
+  update();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const config = settings();
+    const paired = compare.checked && !compare.disabled;
+    const { signal } = controller;
+    const previous = example(config);
+    error.hidden = true;
+    options.disabled = submit.disabled = true;
+    submit.textContent = "Running…";
+    note.setAttribute("aria-busy", "true");
     try {
-      let selected;
-      if (local) {
-        for (const key of Object.keys(book.limits)) fields[key] = Number(fields[key]);
-        submit.textContent = "Running…";
-        const response = await fetch("/api/run", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(fields),
-        });
-        const json = await response.json();
-        if (!response.ok) throw new Error(json.error || "Run failed. Check the local server.");
-        if (!form.isConnected || !$("dialog").open) return;
-        selected = store(json, false);
-      } else {
-        selected = book.runs.find(
-          (r) => r.config.scenario === fields.scenario && r.config.policy === fields.policy
-        );
+      let selected = previous;
+      if (!selected) {
+        let result;
+        if (local) result = await localSimulation(config, signal);
+        else {
+          progress("Preparing the browser engine…");
+          const { runInBrowser } = await import("./web-sim.js");
+          result = await runInBrowser(config, book.runs[0], signal, progress);
+          readyInBrowser = true;
+        }
+        if (signal.aborted || !form.isConnected || !$("dialog").open) return;
+        if (!equalRecord(config, result.config))
+          throw new Error("Run settings differ from the request. Reload Studio.");
+        selected = store(result, false);
       }
-      loadRun(selected);
-      if (local) notify("Simulation complete. Use Play to review it.");
+      loadRun(selected, paired ? original : null);
+      if (!previous)
+        notify(
+          paired
+            ? "New run A is shown against the previous run B."
+            : "Simulation complete. Use Play to review it."
+        );
     } catch (err) {
-      error.textContent = err.message;
+      if (signal.aborted || !form.isConnected || !$("dialog").open) return;
+      readyInBrowser = false;
+      submit.disabled = options.disabled = false;
+      note.removeAttribute("aria-busy");
+      update();
+      error.textContent =
+        err instanceof TypeError
+          ? "The simulation service could not load. Check your connection or open a published example."
+          : err.message;
       error.hidden = false;
-      submit.disabled = false;
-      submit.textContent = local ? "Run simulation" : "Open replay";
     }
   };
 }
+
 function exportRun(kind) {
   const data =
-    kind === "csv" ? csv(run) : JSON.stringify(kind === "settings" ? run.config : run, null, 2) + "\n";
+    kind === "csv"
+      ? csv(run)
+      : JSON.stringify(kind === "settings" ? run.config : run, null, 2) + "\n";
   const blob = new Blob([data], { type: kind === "csv" ? "text/csv" : "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -219,13 +289,13 @@ function selectDay(n) {
   day = Math.min(run.days.length, Math.max(1, n));
   renderDay();
 }
-function loadRun(r) {
+function loadRun(r, previous = null) {
   pause();
   close();
   run = r;
-  other = partner(r);
+  other = previous || partner(r);
   day = run.days.length;
-  navigate("overview");
+  navigate(previous ? "compare" : "overview");
 }
 function navigate(tab) {
   if (location.hash === "#" + tab) render();
@@ -304,7 +374,8 @@ function setPair() {
   const opts = (selected) =>
     runs()
       .map(
-        (r) => `<option value="${r.id}" ${selected.id === r.id ? "selected" : ""}>${label(r)}</option>`
+        (r) =>
+          `<option value="${r.id}" ${selected.id === r.id ? "selected" : ""}>${label(r)}</option>`
       )
       .join("");
   $("run-a").innerHTML = opts(run);
@@ -313,7 +384,7 @@ function setPair() {
   const paired = run.offers_id === other.offers_id;
   const imported = [run, other].some((r) => source(r) === "Imported");
   $("match").textContent = !paired
-    ? "Different offer streams · Compare totals with care"
+    ? "Different offer IDs · Compare totals with care"
     : imported
       ? "Same offer ID reported · Includes imported data"
       : "Matched customer offers · Same order IDs, quantities and budgets";
@@ -442,7 +513,8 @@ function bind() {
         showLibrary();
       }
     }
-    if (v.item !== undefined) openDialog("Product details", inspection(book, run, day, Number(v.item)));
+    if (v.item !== undefined)
+      openDialog("Product details", inspection(book, run, day, Number(v.item)));
     if (v.detail) openDialog("Day " + day, summaryPanel(book, run, day));
     if (v.day) {
       close();
@@ -537,11 +609,7 @@ async function start() {
       localStorage.setItem("fba.theme", next);
     } catch {}
   };
-  if (local) {
-    $("engine").textContent = "Local engine";
-    $("mode").classList.add("local");
-    $("new").innerHTML = icon("plus") + "New run";
-  }
+  if (local) $("engine").textContent = "Local engine";
   $("comparison-metric").innerHTML = Object.entries(metrics)
     .map(([k, v]) => `<option value="${k}">${v}</option>`)
     .join("");
